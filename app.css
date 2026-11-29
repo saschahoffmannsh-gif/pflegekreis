@@ -472,7 +472,8 @@ details.pdone summary{display:flex;align-items:center;gap:8px;min-height:44px;fo
 details.pdone summary::-webkit-details-marker{display:none}
 details.pdone summary::after{content:"›";margin-left:auto;font-size:22px;color:#9AA2A4;transition:transform .2s}
 details.pdone[open] summary::after{transform:rotate(90deg)}
-.dose:not(.missed):not(.given) .d-time{background:#FDE6E8;color:#A9232E}
+.dose:not(.missed):not(.given) .d-time{background:var(--sand);color:#3E484B}
+.dose.missed .d-time{background:#D23C47;color:#fff}
 .choice .sico.lg{background:var(--ks);color:var(--k);font-size:0;width:48px;height:48px;border-radius:14px}
 .tabs button{flex-direction:column;gap:3px;min-height:56px;font-size:13.5px;padding:6px 8px;flex:1 1 0;min-width:0}
 .tabs button svg{width:19px;height:19px}
@@ -601,10 +602,10 @@ html.splashing,html.splashing body{overflow:hidden}
 .people.one .pc-l,.people.one .pc-s{justify-content:flex-start}
 .pcard:active{transform:scale(.985)}
 /* Medikamente: Mini-Kachel */
-.medmini{display:flex;align-items:center;gap:14px;background:linear-gradient(160deg,#FFF3F4 0%,#FDE6E9 100%);border:1px solid #F6CDD2;border-radius:22px;padding:12px 14px;margin:0 0 22px;cursor:pointer}
+.medmini{display:flex;align-items:center;gap:14px;background:#fff;border:1px solid var(--line);border-radius:22px;padding:12px 14px;margin:0 0 22px;cursor:pointer;box-shadow:var(--sh)}
 .medmini.ok{background:linear-gradient(160deg,#F1FAF4 0%,#E2F2E8 100%);border-color:#C7E3D1}
-.medmini.bad{border-color:#EFA9B1;box-shadow:0 0 0 3px rgba(210,60,71,.08)}
-.mm-b{flex:1;min-width:0;display:flex;flex-direction:column}.mm-b>b{font-size:16px;color:#8E1F29}.medmini.ok .mm-b>b{color:#1F5A3A}
+.medmini.bad{background:linear-gradient(160deg,#FFF3F4 0%,#FDE6E9 100%);border-color:#EFA9B1;box-shadow:0 0 0 3px rgba(210,60,71,.08)}
+.mm-b{flex:1;min-width:0;display:flex;flex-direction:column}.mm-b>b{font-size:16px;color:var(--ink)}.medmini.bad .mm-b>b{color:#8E1F29}.medmini.ok .mm-b>b{color:#1F5A3A}
 .mm-b small{font-size:13.5px;color:#7A4A4F}
 .medmini .btn.give{flex:none}
 /* Ring */
@@ -621,11 +622,12 @@ html.splashing,html.splashing body{overflow:hidden}
 .okc.big{width:52px;height:52px}.okc.big svg{width:28px;height:28px}
 .ringtile.ok .ring-c small{color:#1F5A3A}
 @keyframes okpop{from{transform:scale(.4);opacity:0}}
-.ringtile{background:linear-gradient(160deg,#FFF3F4 0%,#FDE6E9 100%);border:1px solid #F6CDD2;border-radius:24px;padding:16px 16px 14px;margin:0 -4px 22px}
+.ringtile{background:#fff;border:1px solid var(--line);border-radius:24px;padding:16px 16px 14px;margin:0 -4px 22px;box-shadow:var(--sh)}
 .ringtile.ok{background:linear-gradient(160deg,#F1FAF4 0%,#E2F2E8 100%);border-color:#C7E3D1}
 .rt-top{display:flex;align-items:center;gap:16px}
 .rside{flex:1;min-width:0}
-.rside h2{color:#8E1F29;font-size:19px;margin-bottom:8px}.ringtile.ok .rside h2{color:#1F5A3A}
+.ringtile.bad{background:linear-gradient(160deg,#FFF3F4 0%,#FDE6E9 100%);border-color:#F6CDD2}
+.rside h2{color:var(--ink);font-size:19px;margin-bottom:8px}.ringtile.bad .rside h2{color:#8E1F29}.ringtile.ok .rside h2{color:#1F5A3A}
 .minis{display:flex;flex-direction:column;gap:8px}
 .mini{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:650}
 .mini .bar{flex:1;height:7px;border-radius:4px;background:rgba(210,60,71,.13);overflow:hidden}
@@ -1250,6 +1252,33 @@ body.sr-mode .page{transform:none!important}
 .consent-l{display:flex;align-items:center;gap:6px;margin:8px 4px 0;flex-wrap:wrap}
 .consent-l svg{width:16px;height:16px;color:var(--acc);flex:none}
 .consent-l[data-consent-ok]{flex-wrap:nowrap;align-items:flex-start}.consent-l[data-consent-ok] svg{margin-top:2px}
+
+/* Heute: größere Schrift und Tippflächen, Leiste nicht über den ganzen Desktop */
+.nav{left:50%;right:auto;transform:translateX(-50%);width:min(640px,100%)}
+.nav a,.nav-new{font-size:16px}
+.bh,.ocs,.grp{font-size:16px;letter-spacing:0;text-transform:none}
+.cb-t small,.onote,.hidn,.plink small,.hht-t small,.ro .tm,.ro .tt,.ro .ss,.omh p,.omh p b,.oml > div,.wm,.oempty{font-size:16px}
+.cb-t b{font-size:17px}
+.cb-give,.otake,.hhtake,.take,.fchips .chip,.chips.sub .chip{min-height:44px;font-size:16px}
+.tick{width:44px;height:44px}
+.fchips .chip .cn{font-size:15px;min-width:22px;height:22px}
+.ava.xs{width:28px;height:28px;font-size:13px}
+.ava.xxs{width:22px;height:22px;font-size:11px}
+.ava.sm{width:32px;height:32px;font-size:14px}
+.startlist{margin:0 0 14px}
+.startlist p{font-size:16px;margin:4px 0 8px}
+.startlist ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.startlist li{display:flex;align-items:center;gap:10px}
+.startlist .mk{width:28px;height:28px;border-radius:8px;border:1.5px solid var(--line);display:flex;align-items:center;justify-content:center;font-weight:750;color:var(--ok);flex:none}
+.startlist li.done .mk{background:var(--ok-soft);border-color:transparent}
+.startlist button[data-act]{min-height:44px;border:0;background:none;text-align:left;font:inherit;font-size:16px;font-weight:650;color:var(--ink);cursor:pointer;padding:0}
+.startlist li.done button{color:var(--muted);text-decoration:line-through}
+.omed{background:var(--sand)}
+.omed.missed{background:#FDF3F4}
+.odash{width:16px;flex:none;color:#8A9295;font-weight:700;text-align:center}
+.auth #famf .btn.block{margin-top:18px}
+.home .btn.small{min-height:44px}
+.page{padding-bottom:calc(var(--nav-h) + 44px)}
 
 /* Registrierung: Kopf und Einwilligung passen in den ersten Bildschirm, Texte bleiben groß und dunkel */
 .auth-top{display:flex;align-items:flex-start;gap:12px;margin:0 0 2px}

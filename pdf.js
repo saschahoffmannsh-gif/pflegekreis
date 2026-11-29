@@ -214,7 +214,7 @@
       if (m.vitCharts) for (const v of m.vit) {
         P.need(m.vitCharts ? 70 : 30);
         P.h3(`${v.name} (${v.unit})`);
-        font(d, 8.5, "normal", MUTED); const sub = `${v.n} Messungen${v.target ? " · Zielbereich laut Familie: " + v.target : ""}${v.nout ? ` · ${v.nout} außerhalb des Zielbereichs` : ""}`;
+        font(d, 8.5, "normal", MUTED); const sub = `${v.n} Messungen`;
         P.p(sub, { pt: 8.5, color: MUTED }); P.gap(0.8);
         // Kennzahlen
         P.table([{ h: "", w: 46 }, { h: "Minimum", w: 30, a: "r" }, { h: "Maximum", w: 30, a: "r" }, { h: "Durchschnitt", w: 30, a: "r" }, { h: "" }], v.stats.map((s) => [s.label, s.min, s.max, s.avg, ""]), { pt: 9, zebra: false });
@@ -223,9 +223,6 @@
           P.y += 47;
           font(d, 7.3, "normal", MUTED); let lx = P.L + 12; const ly = P.y;
           for (const s of v.series) { d.setFillColor(s.color); d.circle(lx + 1, ly + 1.3, 0.8, "F"); d.text(T(s.label), lx + 3, ly, { baseline: "top" }); lx += 6 + d.getTextWidth(T(s.label)); }
-          if (v.band) { d.setFillColor(SOFT); d.rect(lx, ly + 0.4, 4, 1.9, "F"); d.text(T(v.bandLabel || "Zielbereich"), lx + 5, ly, { baseline: "top" }); lx += 9 + d.getTextWidth(T(v.bandLabel || "Zielbereich")); }
-          if (v.dash?.length) { d.setDrawColor(PETROL); d.setLineDashPattern([1.2, 1], 0); d.line(lx, ly + 1.3, lx + 4, ly + 1.3); d.setLineDashPattern([], 0); d.text(T(v.dashLabel || ""), lx + 5, ly, { baseline: "top" }); lx += 9 + d.getTextWidth(T(v.dashLabel || "")); }
-          d.setDrawColor(WARN); d.setFillColor("#FFFFFF"); d.setLineWidth(0.5); d.circle(lx + 1, ly + 1.3, 0.9, "FD"); const ol = lx + 3 + d.getTextWidth("außerhalb des Zielbereichs") > P.L + P.W ? "außerhalb" : "außerhalb des Zielbereichs"; d.text(ol, lx + 3, ly, { baseline: "top" });
           P.y += 5.5;
         }
       }
@@ -233,14 +230,14 @@
         for (const v of m.vit) {
           if (!v.rows.length) continue;
           P.need(30); P.h3(`Messliste ${v.name} (${v.unit})`);
-          const cols = v.kind === "bp" ? [{ h: "Datum", w: 26 }, { h: "Uhrzeit", w: 16 }, { h: "Blutdruck", w: 24, a: "r" }, { h: "Puls", w: 14, a: "r" }, { h: "Einordnung", w: 34 }, { h: "Notiz" }]
-            : v.kind === "glucose" ? [{ h: "Datum", w: 26 }, { h: "Uhrzeit", w: 16 }, { h: "Wert", w: 18, a: "r" }, { h: "Kontext", w: 32 }, { h: "Einordnung", w: 34 }, { h: "Notiz" }]
-            : v.kind === "spo2" ? [{ h: "Datum", w: 26 }, { h: "Uhrzeit", w: 16 }, { h: "SpO2", w: 18, a: "r" }, { h: "Puls", w: 14, a: "r" }, { h: "Einordnung", w: 34 }, { h: "Notiz" }]
-            : [{ h: "Datum", w: 26 }, { h: "Uhrzeit", w: 16 }, { h: "Wert", w: 20, a: "r" }, { h: "Einordnung", w: 34 }, { h: "Notiz" }];
-          P.table(cols, v.rows.map((r) => ({ cells: v.kind === "bp" || v.kind === "spo2" ? [r.d, r.t, r.val, r.pulse || "", r.cls, r.note || ""] : v.kind === "glucose" ? [r.d, r.t, r.val, r.ctx || "", r.cls, r.note || ""] : [r.d, r.t, r.val, r.cls, r.note || ""], mark: !!r.out })), { pt: 8.3, markCol: v.kind === "bp" || v.kind === "spo2" || v.kind === "glucose" ? 4 : 3 });
+          const cols = v.kind === "bp" ? [{ h: "Datum", w: 28 }, { h: "Uhrzeit", w: 18 }, { h: "Blutdruck", w: 28, a: "r" }, { h: "Puls", w: 16, a: "r" }, { h: "Notiz" }]
+            : v.kind === "glucose" ? [{ h: "Datum", w: 28 }, { h: "Uhrzeit", w: 18 }, { h: "Wert", w: 22, a: "r" }, { h: "Kontext", w: 40 }, { h: "Notiz" }]
+            : v.kind === "spo2" ? [{ h: "Datum", w: 28 }, { h: "Uhrzeit", w: 18 }, { h: "SpO2", w: 20, a: "r" }, { h: "Puls", w: 16, a: "r" }, { h: "Notiz" }]
+            : [{ h: "Datum", w: 28 }, { h: "Uhrzeit", w: 18 }, { h: "Wert", w: 24, a: "r" }, { h: "Notiz" }];
+          P.table(cols, v.rows.map((r) => ({ cells: v.kind === "bp" || v.kind === "spo2" ? [r.d, r.t, r.val, r.pulse || "", r.note || ""] : v.kind === "glucose" ? [r.d, r.t, r.val, r.ctx || "", r.note || ""] : [r.d, r.t, r.val, r.note || ""], mark: false })), { pt: 8.3 });
         }
       }
-      P.p("Einordnung nur nach den Zielbereichen, die die Familie in Pflegekreis hinterlegt hat (keine Bewertung, keine Diagnose).", { pt: 7.8, color: MUTED });
+      P.p("Die Liste zeigt die eingetragenen Messwerte. Pflegekreis bewertet sie nicht.", { pt: 7.8, color: MUTED });
     }
     if (m.journal) {
       P.h2("Befinden und Notizen (Tagebuch)");
