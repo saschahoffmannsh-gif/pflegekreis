@@ -1308,3 +1308,49 @@ body.sr-mode .page{transform:none!important}
 .cbx.agree .more{display:inline;padding:6px 2px;margin:-6px 0;border:0;background:none;color:var(--acc-d);font:inherit;font-size:16px;font-weight:750;line-height:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 .cbx.agree.is-open .agree-sum{display:none}
 .cbx.agree .more-full:not([hidden]){display:inline}
+
+/* Heute: auf dem Handy eine Person, Titel nur an Wortgrenzen, Pills in einer Zeile */
+.hhtabs{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:none;margin:0 0 12px;padding:0;scrollbar-width:none}
+.hhtabs::-webkit-scrollbar{display:none}
+.hht{flex:1 1 0;width:auto;max-width:none;min-width:0;min-height:44px;scroll-snap-align:none;justify-content:center;padding:8px 12px;opacity:1;border-radius:14px;text-align:center}
+.hht b{font-size:16px;font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.pplchips{display:none;gap:8px;margin:0 0 12px;padding:0 0 2px;overflow-x:auto;scrollbar-width:none}
+.pplchips::-webkit-scrollbar{display:none}
+.ppl{flex:1 0 auto;display:flex;align-items:center;gap:8px;min-height:44px;max-width:100%;padding:4px 14px 4px 4px;border:0;border-radius:999px;background:#fff;box-shadow:0 1px 2px rgba(30,38,41,.05),0 4px 14px rgba(30,38,41,.05);font:inherit;font-size:16px;font-weight:750;color:var(--ink);cursor:pointer}
+.ppl.on{background:var(--acc);color:#fff}
+.ppl .ava{box-shadow:0 0 0 2px #fff}
+.ppl span{white-space:nowrap}
+.oph{display:flex;align-items:center;gap:10px;min-height:48px;padding:2px 2px 12px}
+.oph b{font-size:18px;line-height:1.2;flex:0 1 auto;min-width:0}
+.oaddr{font-size:16px;color:#3E484B;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ro{display:grid;grid-template-columns:52px minmax(0,1fr);column-gap:8px;row-gap:4px;align-items:start;padding:8px 2px}
+.ro .tm{width:52px;font-size:16px;font-weight:750;color:#3E484B;padding-top:1px;font-variant-numeric:tabular-nums}
+.ro .tt{grid-column:2;grid-row:1;min-width:0;font-size:16px;font-weight:650;line-height:1.35;overflow-wrap:break-word;word-break:normal;hyphens:manual;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ro .ss{grid-column:2;grid-row:2;margin:0;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.wm{font-size:16px;font-weight:700;min-height:26px;padding:2px 8px}
+.ocs{font-size:16px;margin:14px 2px 4px}
+.omed{margin-top:12px;padding:12px 14px}
+.omh p,.omh p b,.omh p span{font-size:16px;line-height:1.35}
+.omh p b{font-weight:750;color:var(--ink)}
+.oml{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
+.oml li{display:grid;grid-template-columns:58px minmax(0,1fr) 22px;align-items:start;gap:8px;font-size:16px;font-weight:650;line-height:1.35}
+.oml .t{width:auto;font-variant-numeric:tabular-nums;color:#3E484B}
+.oml .mn{min-width:0;overflow-wrap:break-word;word-break:normal;hyphens:manual}
+.oml .given .mn{color:#5B6568;text-decoration:line-through;font-weight:500}
+.oml li.missed .t,.oml li.missed .mn{color:#8A3A28}
+.nav{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(58px,.72fr) minmax(0,1fr) minmax(0,1fr);align-items:stretch;padding-left:6px;padding-right:6px}
+.nav a,.nav-new{margin:0;min-width:0;width:auto;flex:none;padding:0 2px;letter-spacing:-.02em}
+.nav-new i{width:44px}
+.nav a span{display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
+@media (max-width:699px){
+  .pplchips{display:flex}
+  .ocols,.ocols.n2,.ocols.n3{display:grid;grid-auto-flow:row;grid-template-columns:minmax(0,1fr);grid-auto-columns:100%;gap:12px;overflow:visible;margin:0;padding:0;width:100%;scroll-snap-type:none}
+  .ocol{display:none;width:100%;max-width:100%;scroll-snap-align:none}
+  .ocol.on{display:flex}
+}
+@media (min-width:700px){
+  .pplchips{display:none}
+  .ocol{display:flex}
+  .ocols.n2{grid-auto-columns:calc((100% - 12px)/2);overflow:visible;margin:0;padding:0}
+  .ocols.n3{grid-auto-columns:calc((100% - 24px)/3);overflow:visible;margin:0;padding:0;scroll-snap-type:none}
+}

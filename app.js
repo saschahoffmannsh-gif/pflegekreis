@@ -1327,7 +1327,7 @@ function render(soft = false) {
 const SWIPE_TABS = NAV.map((n) => n[0]);
 const SWIPE_NO = "input,textarea,select,[contenteditable],.noswipe,.sheet,.backdrop,.toast2,canvas,.chart,.spark,.nav,header.top";
 // Streifen, die waagerecht scrollen können – blockieren nur, wenn sie gerade wirklich breiter sind als sichtbar
-const SWIPE_SCROLL = ".hhtabs,.ocols,.wkstrip,.chips,.pchips,.tabs,.seg";
+const SWIPE_SCROLL = ".hhtabs,.pplchips,.ocols,.wkstrip,.chips,.pchips,.tabs,.seg";
 function swipeTab() { const p = route().page || "home"; return SWIPE_TABS.includes(p) ? p : null; }
 function swipeBlocked(t) {
   if (!(t instanceof Element)) return true;
@@ -2351,8 +2351,8 @@ function calmRing(done, total, size, stroke, key, label = true) {
   return `<span class="cring" style="width:${size}px;height:${size}px"><svg viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" aria-hidden="true"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="#F3DCDF" stroke-width="${stroke}"/><circle class="rv" data-rk="${key}" cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${ok ? "#2D7350" : "#3A9488"}" stroke-width="${stroke}" stroke-linecap="round" style="stroke-dasharray:${(c * f).toFixed(1)} ${c.toFixed(1)}"/></svg>${label ? `<b>${ok ? ICON.check : `${done}/${total}`}</b>` : ""}</span>`;
 }
 // Zuständigkeit klein (nur Anzeige): Für dich · Offen · Kürzel
-const whoMini = (x) => x.status === "in_progress" ? `<span class="wm wm-ip">In Arbeit · ${esc(initials(nmPlain(x.started_by || x.assignee_id)))}</span>`
-  : x.assignee_id === S.uid ? `<span class="wm wm-me">Für dich</span>` : x.assignee_id ? `<span class="wm wm-ot" title="${esc(nmPlain(x.assignee_id))}" style="--m:${mHue(x.assignee_id)}">${esc(initials(nmPlain(x.assignee_id)))}</span>` : `<span class="wm wm-free">Offen</span>`;
+const whoMini = (x) => x.status === "in_progress" ? `<span class="wm wm-ip">In Arbeit</span>`
+  : x.assignee_id === S.uid ? `<span class="wm wm-me">Für dich</span>` : x.assignee_id ? `<span class="wm wm-ot" title="${esc(nmPlain(x.assignee_id))}">${esc(nmPlain(x.assignee_id).split(/\s+/)[0])}</span>` : "";
 const todayAppts = (forS) => S.D.appts.filter((a) => forS(a) && isoDay(a.starts_at) === today()).sort((a, b) => a.starts_at.localeCompare(b.starts_at));
 const todayTasks = (forS) => S.D.tasks.filter((x) => forS(x) && x.status !== "done" && ((x.due_date && x.due_date <= today()) || x.status === "in_progress")).sort(sortTasks);
 // ---- Kalender-Kachel (schmal) → Monatsansicht mit Punkten je Person (● Termin, ○ Aufgabe) + Tagesliste ----
@@ -2398,28 +2398,34 @@ function ovCol(s) {
   const cw = carerNow(s.id), cn = !cw && carerNext(s.id);
   const carerL = cw ? `<p class="ocare carer-now">${carerIco()}<span><b>${esc(cw.c.name)}</b> ist da · bis ${hmMs(cw.e)}</span></p>`
     : cn ? `<p class="ocare carer-next">${carerIco()}<span>Heute ${hmMs(cn.s)}–${hmMs(cn.e)}: ${esc(cn.c.name)}</span></p>` : "";
-  const ro = (tm, title, sub) => `<div class="ro"><span class="tm">${tm}</span><div><div class="tt">${esc(title)}</div>${sub ? `<div class="ss">${sub}</div>` : ""}</div></div>`;
-  const apH = ap.slice(0, 3).map((a) => { const past = new Date(a.ends_at || a.starts_at).getTime() < now; return ro(hm(a.starts_at), a.title, [a.location ? `<span class="ell">${esc(a.location)}</span>` : "", past ? `<span class="wm wm-ok">vorbei</span>` : whoMini(a)].filter(Boolean).join(" ")); }).join("");
-  const tsH = ts.slice(0, 4).map((x) => ro(x.due_time ? x.due_time.slice(0, 5) : "", x.title, [x.due_date && x.due_date < t ? `<span class="wm wm-late">überfällig</span>` : "", whoMini(x)].filter(Boolean).join(" "))).join("");
-  const med = ds.length ? `<div class="omed ${st.missed ? "missed" : ""}"><div class="omh">${calmRing(st.given, st.total, 46, 5, "ov" + s.id)}<p><b>Medikamente</b>${st.given === st.total ? "Alle gegeben" : nx.status === "missed" ? `Verpasst: ${nx.slot}` : `Nächste ${nx.slot}`}</p></div>
-      <div class="oml">${ds.slice(0, 4).map((x) => `<div class="${x.status}"><span class="t">${x.slot}</span>${x.status === "given" ? `<span class="ok">${ICON.check}</span><span class="x">${esc(x.med.name)}</span>` : `<span class="odash" aria-hidden="true">–</span><span>${esc(x.med.name)}</span>`}</div>`).join("")}${ds.length > 4 ? `<small class="muted">+ ${ds.length - 4} weitere</small>` : ""}</div></div>` : `<p class="oempty">${sico("med", "xs")}Heute keine Medikamente</p>`;
-  return `<article class="ocol" data-col="${s.id}" style="--pc:${sTone(s).c};--ps:${sTone(s).s}" aria-label="${esc(s.name)} – Übersicht">
-    <div class="oph">${sAva(s, "md")}<div><b>${esc(s.name)}</b><small>${age != null ? age + " J." : households().length > 1 && s.address ? esc(hhLabel(s.address)) : ""}</small></div></div>
-    ${others.length ? `<p class="ocare">${others.slice(0, 2).map((h) => ava(h.taken_by, "xs")).join("")}<span><b>${esc(joinDe(others.map((h) => nmPlain(h.taken_by))))}</b> ${others.length === 1 ? "kümmert" : "kümmern"} sich gerade</span></p>` : ""}${carerL}
-    <h3 class="ocs a">${ICON.cal}Termine heute</h3>${apH || `<p class="oempty">Keine Termine</p>`}${ap.length > 3 ? `<p class="omore">+ ${ap.length - 3} weitere</p>` : ""}
-    <h3 class="ocs t">${ICON.tasks || ICON.check}Aufgaben</h3>${tsH || `<p class="oempty">Nichts offen</p>`}${ts.length > 4 ? `<p class="omore">+ ${ts.length - 4} weitere</p>` : ""}
-    ${med}<span class="ospace"></span>
+  const pills = (html) => html ? `<div class="ss">${html}</div>` : "";
+  const ro = (tm, title, sub) => `<div class="ro"><span class="tm">${tm || ""}</span><div class="tt">${esc(title)}</div>${pills(sub)}</div>`;
+  const apH = ap.map((a) => { const past = new Date(a.ends_at || a.starts_at).getTime() < now; return ro(hm(a.starts_at), a.title, [past ? `<span class="wm wm-ok">vorbei</span>` : "", whoMini(a)].filter(Boolean).join("")); }).join("");
+  const tsH = ts.map((x) => ro(x.due_time ? x.due_time.slice(0, 5) : "", x.title, [x.due_date && x.due_date < t ? `<span class="wm wm-late">überfällig</span>` : "", whoMini(x)].filter(Boolean).join(""))).join("");
+  const medLine = !ds.length ? "" : st.given === st.total ? `${st.given} von ${st.total} · Alle gegeben` : nx?.status === "missed" ? `${st.given} von ${st.total} · Verpasst: ${nx.slot}` : `${st.given} von ${st.total} · Nächste ${nx?.slot || ""}`;
+  const med = ds.length ? `<div class="omed ${st.missed ? "missed" : ""}"><div class="omh">${calmRing(st.given, st.total, 52, 5, "ov" + s.id)}<p><b>Medikamente</b><span>${medLine}</span></p></div>
+      <ul class="oml">${ds.map((x) => `<li class="${x.status}"><span class="t">${x.slot}</span><span class="mn">${esc(x.med.name)}</span>${x.status === "given" ? `<span class="ok">${ICON.check}</span>` : ""}</li>`).join("")}</ul></div>` : "";
+  const addr = s.address ? hhLabel(s.address) : "";
+  return `<article class="ocol ${s.on ? "on" : ""}" data-col="${s.id}" style="--pc:${sTone(s).c};--ps:${sTone(s).s}" aria-label="${esc(s.name)} – Übersicht">
+    <div class="oph">${sAva(s, "md")}<b>${esc(s.name)}</b>${addr ? `<span class="oaddr">${esc(addr)}</span>` : age != null ? `<span class="oaddr">${age} J.</span>` : ""}</div>
+    ${others.length ? `<p class="ocare">${others.slice(0, 2).map((h) => ava(h.taken_by, "xs")).join("")}<span><b>${esc(joinDe(others.map((h) => nmPlain(h.taken_by))))}</b> ${others.length === 1 ? "kümmert sich gerade" : "kümmern sich gerade"}</span></p>` : ""}${carerL}
+    ${ap.length ? `<h3 class="ocs a">${ICON.cal}Termine heute</h3>${apH}` : ""}
+    ${ts.length ? `<h3 class="ocs t">${ICON.tasks || ICON.check}Aufgaben</h3>${tsH}` : ""}
+    ${med}
     <button class="otake" data-ctake="${s.id}">${ICON.handoff}<span>Ich bin jetzt bei ${esc(s.name)}</span></button></article>`;
 }
 function homeOverview() {
-  const hs = households(), cur = hs.find((h) => h.key === S.hh) || hs[0], ppl = cur.people, admin = isAdmin();
-  const tabs = hs.length > 1 ? `<div class="hhtabs" id="hhtabs" role="tablist" aria-label="Haushalte">${hs.map((h, i) => `<button class="hht ${h === cur ? "on" : ""}" role="tab" aria-selected="${h === cur}" data-hh="${esc(h.key)}"><span class="hhi">${h.key === HH_NONE ? ICON.user : i === 0 ? ICON.home : ICON.pin}</span><span class="hht-t"><b>${esc(h.label)}</b><small><span class="avs">${h.people.slice(0, 4).map((p) => sAva(p, "xxs")).join("")}</span>${esc(h.people.map(shortName).join(", "))}</small></span></button>`).join("")}</div>` : "";
+  const hs = households(), cur = hs.find((h) => h.key === S.hh) || hs[0], ppl = cur?.people || [], admin = isAdmin();
+  if (S.ovP && !ppl.some((p) => p.id === S.ovP)) S.ovP = "";
+  const pick = S.ovP || ppl[0]?.id || "";
+  const tabs = hs.length > 1 ? `<div class="hhtabs" id="hhtabs" role="tablist" aria-label="Haushalte">${hs.map((h) => `<button class="hht ${h === cur ? "on" : ""}" role="tab" aria-selected="${h === cur}" data-hh="${esc(h.key)}"><b>${esc(h.label)}</b></button>`).join("")}</div>` : "";
+  const chips = ppl.length > 1 ? `<div class="pplchips" role="tablist" aria-label="Personen">${ppl.map((p) => `<button class="ppl ${p.id === pick ? "on" : ""}" role="tab" aria-selected="${p.id === pick}" data-ovp="${p.id}">${sAva(p, "sm")}<span>${esc(p.name)}</span></button>`).join("")}</div>` : "";
   const gen = todayTasks((x) => !x.senior_id), genA = todayAppts((a) => !a.senior_id);
-  const general = gen.length || genA.length ? `<div class="card ogen"><h3 class="ocs">${ICON.user}Für alle · heute</h3>${[...genA.map((a) => `<div class="ro"><span class="tm">${hm(a.starts_at)}</span><div><div class="tt">${esc(a.title)}</div><div class="ss">${whoMini(a)}</div></div></div>`), ...gen.map((x) => `<div class="ro"><span class="tm">${x.due_time ? x.due_time.slice(0, 5) : ""}</span><div><div class="tt">${esc(x.title)}</div><div class="ss">${whoMini(x)}</div></div></div>`)].slice(0, 5).join("")}</div>` : "";
+  const rowG = (tm, title, sub) => `<div class="ro"><span class="tm">${tm}</span><div class="tt">${esc(title)}</div>${sub ? `<div class="ss">${sub}</div>` : ""}</div>`;
+  const general = gen.length || genA.length ? `<div class="card ogen"><h3 class="ocs">${ICON.user}Für alle</h3>${[...genA.map((a) => rowG(hm(a.starts_at), a.title, whoMini(a))), ...gen.map((x) => rowG(x.due_time ? x.due_time.slice(0, 5) : "", x.title, [x.due_date && x.due_date < today() ? `<span class="wm wm-late">überfällig</span>` : "", whoMini(x)].filter(Boolean).join("")))].join("")}</div>` : "";
   const hhBtn = ppl.length > 1 ? `<button class="hhtake" data-ctake="${ppl.map((p) => p.id).join(",")}">${ICON.home}<span>Ich bin jetzt bei ${esc(joinDe(ppl.map((p) => p.name)))}</span></button>` : "";
   let hereHint = false; try { hereHint = localStorage.getItem("pf-here-hint") !== "1"; } catch {}
-  return `${tabs}<div class="ocols n${Math.min(ppl.length, 3)}" id="ocols">${ppl.map(ovCol).join("")}</div>
-    ${ppl.length > 2 ? `<p class="oswipe" aria-hidden="true">${ppl.map((p, i) => `<i class="${i < 2 ? "on" : ""}"></i>`).join("")}</p>` : ""}
+  return `${tabs}${chips}<div class="ocols n${Math.min(ppl.length, 3)}" id="ocols">${ppl.map((p) => ovCol({ ...p, on: p.id === pick })).join("")}</div>
     ${hhBtn}${hereHint ? `<p class="onote">Die Familie sieht, wer gerade da ist. Danach kannst du Termine, Aufgaben und Medikamente abhaken.</p>` : ""}${general}
     ${admin ? `<button class="addp" data-act="add-senior">${ICON.plus}Person hinzufügen</button>` : ""}`;
 }
@@ -2516,7 +2522,8 @@ function bindHome(root) {
   const tile = $("#calt", root); if (tile) tile.onclick = () => { S.calOpen = !S.calOpen; if (!S.calOpen) { S.calMonth = ""; S.calDay = ""; } render(true); };
   $$("[data-cm]", root).forEach((b) => (b.onclick = () => { const [y, m] = (S.calMonth || today().slice(0, 7)).split("-").map(Number), d = new Date(y, m - 1 + Number(b.dataset.cm), 1); S.calMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; render(true); }));
   $$("[data-cday]", root).forEach((b) => (b.onclick = () => { S.calDay = b.dataset.cday; render(true); }));
-  $$("[data-hh]", root).forEach((b) => (b.onclick = () => { S.hh = b.dataset.hh; localStorage.setItem("pf-hh", S.hh); render(true); }));
+  $$("[data-hh]", root).forEach((b) => (b.onclick = () => { S.hh = b.dataset.hh; S.ovP = ""; localStorage.setItem("pf-hh", S.hh); render(true); }));
+  $$("[data-ovp]", root).forEach((b) => (b.onclick = () => { S.ovP = b.dataset.ovp; render(true); }));
   $$("[data-ctake]", root).forEach((b) => (b.onclick = () => careTake(b.dataset.ctake.split(","))));
   const g = $("#care-give", root); if (g) g.onclick = () => careRelease();
   bindFolds(root);
@@ -3050,7 +3057,7 @@ function sosOffline(snap, sel) {
 // PDF-Bausteine erst bei Bedarf laden (lokal, vom Service Worker auch offline vorgehalten)
 let pdfLib = null;
 const loadScript = (src) => new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(new Error("PDF-Baustein konnte nicht geladen werden – bitte Verbindung prüfen")); document.head.appendChild(s); });
-const needPdf = () => (pdfLib ||= (window.jspdf ? Promise.resolve() : loadScript("vendor/jspdf.umd.min.js")).then(() => (window.PF_PDF ? 0 : loadScript("pdf.js?v=1795971184"))).then(() => window.PF_PDF).catch((e) => { pdfLib = null; throw e; }));
+const needPdf = () => (pdfLib ||= (window.jspdf ? Promise.resolve() : loadScript("vendor/jspdf.umd.min.js")).then(() => (window.PF_PDF ? 0 : loadScript("pdf.js?v=1795976402"))).then(() => window.PF_PDF).catch((e) => { pdfLib = null; throw e; }));
 const fileSafe = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "");
 // Ergebnis: Teilen (iPhone: „In Dateien sichern“, AirDrop, Mail …), Öffnen, Herunterladen
 function pdfOut(box, blob, name) {
