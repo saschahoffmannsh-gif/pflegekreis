@@ -402,7 +402,7 @@ details.more.zone[open]>summary{display:flex}
 .tl-m{margin:5px 0 0;font-size:13px;color:var(--muted);display:flex;flex-wrap:wrap;align-items:center;gap:2px 0}
 .tl-m .sep{margin:0 6px}
 .tl-del{position:absolute;top:4px;right:4px;width:40px;height:40px;border:0;background:none;border-radius:12px;color:var(--muted);font-size:22px;line-height:1;cursor:pointer}
-.tl-del:hover,.tl-del:focus-visible{background:var(--bad-soft);color:var(--bad)}
+.tl-del:active,.tl-del:focus-visible{background:var(--bad-soft);color:var(--bad)}
 .tl-card:has(.tl-del) .tl-h{padding-right:30px}
 .tl-i.warn .tl-card{box-shadow:inset 4px 0 0 var(--warn),var(--sh)}
 .tl-i.bad .tl-card{background:var(--bad-soft);box-shadow:inset 4px 0 0 var(--bad)}
@@ -1300,7 +1300,7 @@ body.sr-mode .page{transform:none!important}
 .pw-wrap{position:relative}
 .pw-wrap .inp{padding-right:112px}
 .pw-toggle{position:absolute;top:50%;right:4px;transform:translateY(-50%);min-height:44px;min-width:44px;padding:0 10px;border:0;border-radius:10px;background:transparent;color:var(--acc-d);font:inherit;font-size:16px;font-weight:750;cursor:pointer}
-.pw-toggle:hover,.pw-toggle:focus-visible{background:var(--acc-tint)}
+.pw-toggle:active,.pw-toggle:focus-visible{background:var(--acc-tint)}
 #authf>.btn.block,#cgf>.btn.block{margin-top:8px}
 .cbx.agree{gap:14px;align-items:flex-start;margin:10px 0 0;padding:6px 4px;font-size:16px;line-height:1.4;color:#1E2629}
 .cbx.agree input{width:32px;height:32px;margin-top:0}
@@ -1353,4 +1353,29 @@ body.sr-mode .page{transform:none!important}
   .ocol{display:flex}
   .ocols.n2{grid-auto-columns:calc((100% - 12px)/2);overflow:visible;margin:0;padding:0}
   .ocols.n3{grid-auto-columns:calc((100% - 24px)/3);overflow:visible;margin:0;padding:0;scroll-snap-type:none}
+}
+
+/* App-Hülle: Kopf und Tab-Leiste stehen fest, nur der Inhalt scrollt. Die Seite selbst gummt nicht. */
+html,body{height:100%;max-width:100%;overflow:hidden;overflow-x:clip;overscroll-behavior:none}
+html{touch-action:manipulation}
+#app{position:fixed;inset:0;z-index:1;display:flex;flex-direction:column;height:100dvh;max-height:100dvh;overflow:hidden;background:var(--bg)}
+body.kb #app{top:var(--vv-off,0px);height:var(--vvh,100dvh);max-height:var(--vvh,100dvh)}
+#app>.auth,#app>.boot,#app>.page,#app>.srv{flex:1 1 auto;min-height:0;min-width:0}
+.top{position:relative;top:auto;flex:none;z-index:20}
+.nav{position:relative;left:auto;right:auto;bottom:auto;transform:none;flex:none;width:min(640px,100%);margin:0 auto;align-self:center;z-index:40}
+.page,.auth,.sr-page{overflow-x:clip;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:manipulation}
+.page{width:100%;padding-bottom:28px}
+.srv{display:flex;flex-direction:column;min-height:0;height:auto;padding-bottom:0}
+.sr-top{position:relative;top:auto;flex:none}
+.hhtabs,.pplchips,.chips,.pchips,.wkstrip,.tabs,.ocols,.seg{max-width:100%;min-width:0;overscroll-behavior-x:contain}
+.ringtile,.wkstrip,.hhtabs,.ocols,.ocols.n2,.ocols.n3{margin-left:0;margin-right:0}
+.vchart{height:190px;min-height:190px}
+.vchart-empty{min-height:120px}
+button,.nav,.nav a,.nav-new,.chip,.hht,.ppl,.otake,.hhtake,.top,.sr-top{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
+.nav a:active,.chip:active,.hht:active,.ppl:active,.task:active,.appt:active{transform:scale(.98)}
+input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),textarea,select{font-size:max(16px,1em)}
+.sr-page{flex:1 1 auto;min-height:0;width:100%}
+@media (hover:hover) and (pointer:fine){
+  .tl-del:hover{background:var(--bad-soft);color:var(--bad)}
+  .pw-toggle:hover{background:var(--acc-tint)}
 }

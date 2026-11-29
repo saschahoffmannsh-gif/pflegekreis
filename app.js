@@ -496,16 +496,32 @@ const h2i = (c, t) => `<h2 class="hi">${sico(c)}<span>${t}</span></h2>`;
 // (Navigation, Kopfzeile) verschoben oder die Navigation bliebe ausgeblendet. Darum wird der Tastaturzustand nur angenommen, solange
 // wirklich ein Textfeld fokussiert ist, und bei Blur, Seitenwechsel, App-Wechsel und beim nächsten Tippen komplett zurückgesetzt.
 const isField = (el) => !!el && (el.tagName === "TEXTAREA" || el.tagName === "SELECT" || (el.tagName === "INPUT" && !/^(checkbox|radio|button|submit|reset|range|file|color|image|hidden)$/.test(el.type)) || el.isContentEditable);
+const tabScroll = {};
+function scrollRoot() { return document.getElementById("page") || document.querySelector("#app > .auth"); }
+function rememberScroll(hash) {
+  const el = scrollRoot(); if (!el) return 0;
+  const y = el.scrollTop || 0; if (hash) tabScroll[hash] = y; return y;
+}
+function scrollPage(y = 0) {
+  const key = location.hash || "#/";
+  tabScroll[key] = y;
+  const el = scrollRoot(); if (el) el.scrollTop = y; else window.scrollTo(0, y);
+}
+function restoreScroll(hash) {
+  const el = scrollRoot(); if (!el) return;
+  const key = hash || location.hash || "#/";
+  el.scrollTop = tabScroll[key] || 0;
+}
 function settleViewport() {
-  const se = document.scrollingElement, vv = window.visualViewport, max = Math.max(0, se.scrollHeight - window.innerHeight), y = se.scrollTop;
-  // Über das Seitenende hinaus gescrollt (Rest der Tastatur) → zurück; bei verschobenem visualViewport Layout neu ankoppeln
-  if (y > max + 1 || y < 0) window.scrollTo(0, Math.min(Math.max(y, 0), max));
-  else if (vv && vv.offsetTop > 1 && (vv.scale || 1) <= 1.01) window.scrollTo(0, y);
+  const el = scrollRoot();
+  if (el) { const max = Math.max(0, el.scrollHeight - el.clientHeight); if (el.scrollTop > max || el.scrollTop < 0) el.scrollTop = Math.min(Math.max(el.scrollTop, 0), max); }
+  const se = document.scrollingElement;
+  if (se && Math.abs(se.scrollTop) > 1) window.scrollTo(0, 0);
 }
 function resetKeyboard(blur = false) {
   if (blur && isField(document.activeElement)) document.activeElement.blur();
   const st = document.documentElement.style;
-  st.setProperty("--kb", "0px"); st.setProperty("--vvh", window.innerHeight + "px");
+  st.setProperty("--kb", "0px"); st.setProperty("--vvh", window.innerHeight + "px"); st.setProperty("--vv-off", "0px");
   document.body.classList.remove("kb");
   sheetKb(false); fitComposer(); settleViewport();
 }
@@ -516,6 +532,7 @@ function updateViewport() {
   if (!typing) { if (document.body.classList.contains("kb") || st.getPropertyValue("--kb") !== "0px") resetKeyboard(); else fitComposer(); return; }
   st.setProperty("--kb", kb + "px");
   st.setProperty("--vvh", Math.round(vv.height) + "px");
+  st.setProperty("--vv-off", Math.round(vv.offsetTop) + "px");
   document.body.classList.add("kb");
   sheetKb(true); fitComposer();
 }
@@ -551,7 +568,12 @@ if (window.visualViewport) { visualViewport.addEventListener("resize", updateVie
 window.addEventListener("resize", updateViewport);
 window.addEventListener("orientationchange", () => setTimeout(updateViewport, 300));
 window.addEventListener("pageshow", () => { resetKeyboard(); clearStaleLayers(); setTimeout(updateViewport, 250); });
-document.addEventListener("focusin", () => { [60, 320, 650].forEach((t) => setTimeout(updateViewport, t)); });
+document.addEventListener("focusin", (e) => {
+  [60, 320, 650].forEach((t) => setTimeout(updateViewport, t));
+  const el = e.target;
+  if (!isField(el)) return;
+  setTimeout(() => { const root = scrollRoot(); if (root && root.contains(el)) el.scrollIntoView({ block: "nearest" }); }, 280);
+});
 document.addEventListener("focusout", () => [0, 150, 400, 800].forEach((t) => setTimeout(() => { if (!isField(document.activeElement)) resetKeyboard(); else updateViewport(); }, t)));
 // Überbleibsel entfernen, die Taps abfangen könnten: Intro/Ladebildschirm nach Ablauf, Hintergrund ohne Sheet, Scroll-Sperre ohne Sheet
 function clearStaleLayers() {
@@ -846,7 +868,7 @@ async function reload() {
   if (!$(".sheet")) render(true); else { sheetRefresh?.(); renderBehind(); }
 }
 let sheetRefresh = null;
-function renderBehind() { const y = window.scrollY; render(true); window.scrollTo(0, y); }
+function renderBehind() { render(true); }
 
 function renderAuth(err = "") {
   const inv = pendingInvite();
@@ -900,7 +922,7 @@ function renderAuth(err = "") {
 // ---------- Onboarding (Schritt 2 + 3) ----------
 function renderOnboarding(step = 2) {
   S.onboard = { step };
-  window.scrollTo(0, 0);
+  scrollPage(0);
   if (step === 2) {
     const back = S.fams.length ? `<p class="center"><button class="link" id="ob-back">Zurück zu „${esc(S.fams[0].name)}“</button></p>` : "";
     app.innerHTML = `<main class="auth">
@@ -1111,14 +1133,15 @@ function renderSenior(r) {
   const pages = { home: srHome, med: srMeds, heute: srToday, wie: srFeel, mess: srMeasure, ruf: srCall };
   const pg = s && pages[sub] ? sub : "home";
   if (r.page !== "home" && r.page !== "s") { history.replaceState(null, "", "#/"); }
-  const y = window.scrollY, same = lastPage === location.hash;
+  const from = lastPage, same = lastPage === location.hash;
+  if (from) rememberScroll(from);
   app.innerHTML = `<div class="srv" style="--srz:${SRZ[srZ()]}">
     <header class="sr-top">${pg === "home" ? `<div class="sr-hi"><small>${esc(new Date().toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" }))}</small><b>${srGreet()}${srFirst() ? ", " + esc(srFirst()) : ""}</b></div>` : `<a class="sr-back" href="#/">${ICON.back}<span>Zurück</span></a>`}
       ${DEMO ? '<span class="demo-tag">Demo</span>' : ""}<button type="button" class="me sr-me" id="me-btn" aria-label="Mein Konto (lange drücken: Konto wechseln)">${ava(S.uid)}</button></header>
     <main class="sr-page" id="page">${s ? pages[pg](s) : `<p class="sr-empty">Dein Konto ist noch mit keiner Person verknüpft. Bitte deine Familie, das unter Einstellungen › Mitglieder einzustellen.</p>`}</main></div>`;
   lastPage = location.hash;
   bindSenior(pg, s);
-  window.scrollTo(0, same ? y : 0);
+  restoreScroll(same ? from : location.hash);
 }
 function srHelp(s) {
   const { sh, close } = openSheet(`<div class="sr-sheet" style="--srz:${SRZ[srZ()]}"><h2>Hilfe holen?</h2><p>Deine Familie bekommt sofort eine Nachricht aufs Handy.</p>
@@ -1294,9 +1317,10 @@ function render(soft = false) {
   const pages = { home: pageHome, werte: pageVitals, tagebuch: pageJournal, kontakte: pageContacts, medikamente: pageMeds, person: pageSenior, uebergabe: pageHandoffPick };
   const pg = pages[r.page] ? r.page : "home";
   const navKey = pg === "person" || pg === "uebergabe" || pg === "medikamente" ? "home" : pg;
-  const y = window.scrollY;
+  const from = lastPage;
   const f = fam();
   const same = soft && lastPage === location.hash;
+  if (from) rememberScroll(from);
   const flip = same ? flipFirst() : null;
   if (!soft && pg !== "home") { S.planDay = ""; S.wkScroll = 0; }
   FAB = null;
@@ -1315,7 +1339,7 @@ function render(soft = false) {
   bindPage(pg, r.id);
   $$(".nav [data-act]").forEach((b) => (b.onclick = () => act(b.dataset.act, b)));
   watchComposer();
-  if (same) window.scrollTo(0, y); else window.scrollTo(0, 0);
+  restoreScroll(location.hash || "#/");
   if (flip) flipPlay(flip);
   animRings($("#page"));
 }
@@ -1368,12 +1392,12 @@ window.__pfSwipe = { go: (d) => swipeGo(d), blocked: (sel) => swipeBlocked(docum
   document.addEventListener("touchmove", (e) => {
     if (!on) return;
     const t = e.touches[0]; dx = t.clientX - x0; dy = t.clientY - y0;
-    if (!lock) { if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) { lock = -1; on = false; return; } if (Math.abs(dx) > 12 && Math.abs(dx) > 1.5 * Math.abs(dy)) lock = 1; else return; }
-    if (lock !== 1 || reduceMotion()) return;
-    const i = SWIPE_TABS.indexOf(swipeTab()), edge = (dx > 0 && i === 0) || (dx < 0 && i === SWIPE_TABS.length - 1);
-    const p = pg(); if (!p) return;
-    const m = edge ? dx * 0.12 : dx * 0.35; // am Rand nur leichter Widerstand
-    p.classList.add("sw-drag"); p.style.transform = `translateX(${Math.max(-90, Math.min(90, m))}px)`; p.style.opacity = edge ? "" : String(Math.max(0.55, 1 - Math.abs(dx) / 500));
+    if (!lock) {
+      if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
+      // Richtung sperren: nur klar waagerecht wird zum Reiterwechsel, sonst scrollt der Inhalt senkrecht
+      if (Math.abs(dx) > Math.abs(dy) * 1.5) lock = 1; else { lock = -1; on = false; return; }
+    }
+    if (lock === 1 && Math.abs(dy) > Math.abs(dx)) { lock = -1; on = false; }
   }, { passive: true });
   const end = () => {
     if (!on) return; on = false;
@@ -2276,7 +2300,7 @@ function handoffSheet(sid, end) {
   $("#hf", sh).onsubmit = async (e) => {
     e.preventDefault();
     const r = await busy(e.target.querySelector("[type=submit]"), () => call(end ? "care_release" : "care_take", { senior_ids: [sid], note: fd(e.target).note })).catch(() => null);
-    if (r) { try { localStorage.setItem("pf-here-hint", "1"); } catch {} close(); toast(end ? "Du bist gegangen" : `Du bist jetzt bei ${s.name}`); await reload(); window.scrollTo(0, 0); }
+    if (r) { try { localStorage.setItem("pf-here-hint", "1"); } catch {} close(); toast(end ? "Du bist gegangen" : `Du bist jetzt bei ${s.name}`); await reload(); scrollPage(0); }
   };
 }
 function profileForm(s) {
@@ -2506,7 +2530,7 @@ async function careTake(ids) {
   const ppl = ids.map(senior), now = new Date().toISOString();
   // sofort umschalten (optimistisch), Server bestätigt
   for (const id of ids) if (!activeCare(id).some((h) => h.taken_by === S.uid)) S.D.handoffs.unshift({ id: "tmp-" + id, senior_id: id, taken_by: S.uid, from_user: null, created_at: now, ended_at: null });
-  S.calDay = ""; render(true); window.scrollTo(0, 0);
+  S.calDay = ""; render(true); scrollPage(0);
   try { await call("care_take", { senior_ids: ids }); try { localStorage.setItem("pf-here-hint", "1"); } catch {} toast(`Du bist jetzt bei ${joinDe(ppl.map((p) => p.name))}`); }
   catch (e) { S.D.handoffs = S.D.handoffs.filter((h) => !String(h.id).startsWith("tmp-")); render(true); }
   await reload();
@@ -2514,7 +2538,7 @@ async function careTake(ids) {
 async function careRelease() {
   const mine = myCare(), names = joinDe([...new Set(mine.map((h) => senior(h.senior_id)?.name).filter(Boolean))]), now = new Date().toISOString();
   for (const h of mine) h.ended_at = now;
-  S.calDay = ""; render(true); window.scrollTo(0, 0);
+  S.calDay = ""; render(true); scrollPage(0);
   try { await call("care_release", {}); toast(`Du bist nicht mehr bei ${names}`); } catch {}
   await reload();
 }
@@ -2851,7 +2875,7 @@ function bindJournal(root) {
   $$("[data-jsen]", root).forEach((b) => (b.onclick = () => { J.sen = b.dataset.jsen; render(true); }));
   $$("[data-jmem]", root).forEach((b) => (b.onclick = () => { J.mem = J.mem === b.dataset.jmem ? "" : b.dataset.jmem; render(true); }));
   $$("[data-jd]", root).forEach((b) => (b.onclick = () => { const n = Number(b.dataset.jd); J.day = n === 0 ? today() : addDays(J.day, n) > today() ? today() : addDays(J.day, n); render(true); }));
-  $$("[data-jday]", root).forEach((b) => (b.onclick = () => { J.day = b.dataset.jday; J.view = "day"; render(true); window.scrollTo(0, 0); }));
+  $$("[data-jday]", root).forEach((b) => (b.onclick = () => { J.day = b.dataset.jday; J.view = "day"; render(true); scrollPage(0); }));
   const di = $("#jdate", root); if (di) di.onchange = () => { if (/^\d{4}-\d{2}-\d{2}$/.test(di.value)) { J.day = di.value > today() ? today() : di.value; render(true); } };
   $$(".tl-card[data-appt]", root).forEach((c) => (c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); apptSheet(c.dataset.appt); } }));
 }
@@ -3052,12 +3076,12 @@ function sosOffline(snap, sel) {
   $$("[data-sos-open]").forEach((b) => (b.onclick = () => sosOffline(snap, b.dataset.sosOpen)));
   const bk = $("#sos-back"); if (bk) bk.onclick = () => sosOffline(snap);
   $$("[data-act=sos-print]").forEach((b) => (b.onclick = () => sosPrintSheet(snap.cards.find((x) => x.id === b.dataset.sid))));
-  window.scrollTo(0, 0);
+  scrollPage(0);
 }
 // PDF-Bausteine erst bei Bedarf laden (lokal, vom Service Worker auch offline vorgehalten)
 let pdfLib = null;
 const loadScript = (src) => new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(new Error("PDF-Baustein konnte nicht geladen werden – bitte Verbindung prüfen")); document.head.appendChild(s); });
-const needPdf = () => (pdfLib ||= (window.jspdf ? Promise.resolve() : loadScript("vendor/jspdf.umd.min.js")).then(() => (window.PF_PDF ? 0 : loadScript("pdf.js?v=1795976402"))).then(() => window.PF_PDF).catch((e) => { pdfLib = null; throw e; }));
+const needPdf = () => (pdfLib ||= (window.jspdf ? Promise.resolve() : loadScript("vendor/jspdf.umd.min.js")).then(() => (window.PF_PDF ? 0 : loadScript("pdf.js?v=1795980197"))).then(() => window.PF_PDF).catch((e) => { pdfLib = null; throw e; }));
 const fileSafe = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "");
 // Ergebnis: Teilen (iPhone: „In Dateien sichern“, AirDrop, Mail …), Öffnen, Herunterladen
 function pdfOut(box, blob, name) {
