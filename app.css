@@ -84,7 +84,7 @@ select.inp{background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.o
 .list-card{padding:6px}
 
 /* Auth */
-.auth{max-width:440px;margin:0 auto;padding:calc(28px + var(--safe-t)) 20px 40px}
+.auth{max-width:440px;margin:0 auto;padding:calc(14px + var(--safe-t)) 16px 28px}
 .brand{display:flex;gap:14px;align-items:center;margin-bottom:22px}.brand img{border-radius:16px;box-shadow:var(--sh)}
 .brand h1{font-size:24px;color:var(--ink)}.brand p{margin:0}
 .hero{font-size:30px;line-height:1.15;margin:10px 0 8px;font-weight:800;letter-spacing:-.02em}.hero.sm{font-size:26px}
@@ -544,7 +544,7 @@ html.splashing,html.splashing body{overflow:hidden}
 .captcha{margin-top:14px;min-height:65px}
 
 /* Phase 19: Passwort ändern / Admin-Reset */
-.forgot{display:flex;gap:12px;align-items:flex-start;margin:14px 0 4px;padding:12px 14px;background:var(--acc-tint);border:1px solid var(--acc-soft);border-radius:16px;font-size:14px;color:#33464A;line-height:1.45}
+.forgot{display:flex;gap:12px;align-items:flex-start;margin:14px 0 4px;padding:12px 14px;background:var(--acc-tint);border:1px solid var(--acc-soft);border-radius:16px;font-size:16px;color:#1E2629;line-height:1.4}
 .forgot b{color:var(--acc-d)}
 .forgot .ico,.pw-note .ico{width:34px;height:34px;border-radius:11px;background:var(--acc-soft);color:var(--acc);display:flex;align-items:center;justify-content:center;flex:none}
 .forgot .ico svg,.pw-note .ico svg{width:19px;height:19px}
@@ -1250,3 +1250,32 @@ body.sr-mode .page{transform:none!important}
 .consent-l{display:flex;align-items:center;gap:6px;margin:8px 4px 0;flex-wrap:wrap}
 .consent-l svg{width:16px;height:16px;color:var(--acc);flex:none}
 .consent-l[data-consent-ok]{flex-wrap:nowrap;align-items:flex-start}.consent-l[data-consent-ok] svg{margin-top:2px}
+
+/* Registrierung: Kopf und Einwilligung passen in den ersten Bildschirm, Texte bleiben groß und dunkel */
+.auth-top{display:flex;align-items:flex-start;gap:12px;margin:0 0 2px}
+.auth-top img{width:48px;height:48px;margin-top:2px;border-radius:14px;box-shadow:var(--sh);flex:none}
+.auth-name{margin:0;font-size:17px;line-height:1.15;font-weight:750;color:var(--acc-d)}
+.auth-top h1{margin:1px 0 0;font-size:22px;line-height:1.15;font-weight:750;letter-spacing:-.02em;color:var(--ink)}
+.auth .seg{margin:10px 0}
+.auth .card.form{padding:12px 14px 14px;margin-bottom:8px}
+.auth .f{margin:8px 0 4px;font-size:16px;color:#1E2629}
+.auth .form>.f:first-child,.auth .form>.steptrail+.f{margin-top:2px}
+.fh{margin:4px 2px 0;font-size:16px;line-height:1.35;color:#243033}
+.auth-note{margin:8px 0 0;text-align:center;font-size:16px;line-height:1.35;color:#243033;text-wrap:balance}
+.auth .legal-links{font-size:16px;margin-top:8px}
+.auth .legal-links a{color:#243033}
+.auth .err:empty{display:none;margin:0;min-height:0}
+.steptrail{display:flex;gap:16px;list-style:none;margin:0 0 2px;padding:0;font-size:16px;line-height:1.2}
+.steptrail li{color:#3A464A;font-weight:650;padding-bottom:4px;border-bottom:2px solid var(--line)}
+.steptrail li.on{color:var(--acc-d);font-weight:750;border-bottom-color:var(--acc)}
+.pw-wrap{position:relative}
+.pw-wrap .inp{padding-right:112px}
+.pw-toggle{position:absolute;top:50%;right:4px;transform:translateY(-50%);min-height:44px;min-width:44px;padding:0 10px;border:0;border-radius:10px;background:transparent;color:var(--acc-d);font:inherit;font-size:16px;font-weight:750;cursor:pointer}
+.pw-toggle:hover,.pw-toggle:focus-visible{background:var(--acc-tint)}
+#authf>.btn.block,#cgf>.btn.block{margin-top:8px}
+.cbx.agree{gap:14px;align-items:flex-start;margin:10px 0 0;padding:6px 4px;font-size:16px;line-height:1.4;color:#1E2629}
+.cbx.agree input{width:32px;height:32px;margin-top:0}
+.cbx.agree .agree-t{min-width:0;flex:1}
+.cbx.agree .more{display:inline;padding:6px 2px;margin:-6px 0;border:0;background:none;color:var(--acc-d);font:inherit;font-size:16px;font-weight:750;line-height:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.cbx.agree.is-open .agree-sum{display:none}
+.cbx.agree .more-full:not([hidden]){display:inline}

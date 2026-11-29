@@ -163,6 +163,53 @@ const CARE = {
 const CARE_SR = { mood_ok: { e: "😐", n: "Geht so" }, mood_bad: { e: "☹️", n: "Fühlt sich nicht gut", imp: true }, help: { e: "🔔", n: "Hat um Hilfe gebeten", imp: true } };
 const careK = (k) => CARE[k] || CARE_SR[k] || { e: "•", n: k };
 const CONSENT_HEALTH = "Ich willige ausdrücklich ein, dass Pflegekreis die Gesundheitsdaten, die ich und meine Familie eintragen (z. B. Medikamente, Allergien, Befinden), speichert und den Mitgliedern meiner Familie anzeigt (Art. 9 Abs. 2 lit. a DSGVO). Ich kann das jederzeit widerrufen, z. B. indem ich mein Konto lösche.";
+const PRIVACY_HREF = `<a href="datenschutz.html" target="_blank" rel="noopener">Datenschutzerklärung</a>`;
+const CONSENT_PRIVACY = `Ich habe die ${PRIVACY_HREF} gelesen. Meine Angaben werden gespeichert und nur den Mitgliedern meiner Familie angezeigt.`;
+// Kurze Fassung am Häkchen; der volle Wortlaut bleibt im Text (aufklappbar) und in der Datenschutzerklärung.
+const CONSENT_PRIVACY_SHORT = `Ich habe die ${PRIVACY_HREF} gelesen. Meine Angaben werden gespeichert und nur meiner Familie angezeigt.`;
+const CONSENT_HEALTH_SHORT = "Ich willige ausdrücklich ein, Gesundheitsdaten zu speichern und nur meiner Familie zu zeigen. Ich kann das jederzeit widerrufen.";
+function agreeBox(name, summary, full) {
+  const id = "agree-" + name;
+  return `<label class="cbx agree"><input type="checkbox" name="${name}" required aria-describedby="${id}"><span class="agree-t"><span class="agree-sum">${summary}</span><span class="more-full" id="${id}" hidden>${full}</span> <button type="button" class="more" aria-expanded="false" aria-controls="${id}">Mehr erfahren</button></span></label>`;
+}
+function stepTrail(n) {
+  const labels = ["Konto", "Familie", "Person"];
+  return `<ol class="steptrail" aria-label="Schritt ${n} von 3">${labels.map((l, i) => `<li${i + 1 === n ? ' class="on" aria-current="step"' : ""}>${l}</li>`).join("")}</ol>`;
+}
+function authHead(title) {
+  return `<div class="auth-top"><img src="icons/logo.svg?v=2" alt="" width="48" height="48"><div><p class="auth-name">Pflegekreis</p><h1>${title}</h1></div></div>`;
+}
+function pwWrap(id, attrs) {
+  return `<div class="pw-wrap"><input class="inp" id="${id}" ${attrs}><button type="button" class="pw-toggle" aria-controls="${id}" aria-pressed="false" aria-label="Passwort anzeigen">Anzeigen</button></div>`;
+}
+function bindAuthExtras(root = document) {
+  $$(".pw-toggle", root).forEach((b) => {
+    b.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const inp = document.getElementById(b.getAttribute("aria-controls"));
+      if (!inp) return;
+      const show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      b.textContent = show ? "Verbergen" : "Anzeigen";
+      b.setAttribute("aria-pressed", String(show));
+      b.setAttribute("aria-label", show ? "Passwort verbergen" : "Passwort anzeigen");
+    };
+  });
+  $$(".more", root).forEach((b) => {
+    b.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); };
+    b.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const box = document.getElementById(b.getAttribute("aria-controls"));
+      const open = b.getAttribute("aria-expanded") !== "true";
+      b.setAttribute("aria-expanded", String(open));
+      b.textContent = open ? "Weniger" : "Mehr erfahren";
+      if (box) box.hidden = !open;
+      b.closest(".cbx")?.classList.toggle("is-open", open);
+    };
+  });
+}
 // CAPTCHA (vorbereitet, standardmäßig aus): Cloudflare Turnstile, nur wenn config.js captchaSiteKey enthält
 let captchaId = null;
 function mountCaptcha() {
@@ -680,10 +727,10 @@ async function consentGate() {
   if (!S.me || S.me.consent_health_at !== null) return;
   await new Promise((resolve) => {
     app.innerHTML = `<main class="auth consent-gate">
-      <div class="brand"><img src="icons/logo.svg?v=2" alt="Pflegekreis-Logo" width="56" height="56"><div><h1>Pflegekreis</h1><p class="muted">Kurz noch deine Zustimmung</p></div></div>
+      ${authHead("Kurz noch deine Zustimmung")}
       <form id="cgf" class="card form">
         <p>In Pflegekreis tragt ihr auch <b>Gesundheitsdaten</b> ein – z. B. Medikamente, Allergien oder „hat Schmerzen“. Dafür brauchen wir einmalig deine ausdrückliche Einwilligung.</p>
-        <label class="cbx"><input type="checkbox" name="consent_health" required><span>${CONSENT_HEALTH}</span></label>
+        ${agreeBox("consent_health", CONSENT_HEALTH_SHORT, CONSENT_HEALTH)}
         <p class="err"></p>
         <button class="btn block big" type="submit">Zustimmen und weiter</button>
       </form>
@@ -692,10 +739,11 @@ async function consentGate() {
     </main>`;
     $("#cgf").onsubmit = async (e) => {
       e.preventDefault();
-      try { await busy(e.target.querySelector("button"), () => API.fn("consent_save", { consent_health: true })); S.me.consent_health_at = new Date().toISOString(); resolve(); }
+      try { await busy(e.target.querySelector("button[type=submit]"), () => API.fn("consent_save", { consent_health: true })); S.me.consent_health_at = new Date().toISOString(); resolve(); }
       catch (ex) { $("#cgf .err").textContent = ex.message; }
     };
     $("#cg-lo").onclick = logout;
+    bindAuthExtras();
   });
 }
 // Passwort-Felder (Ändern / nach Admin-Reset) – Prüfung mit deutschen Meldungen statt Browser-Blasen
@@ -806,31 +854,33 @@ function renderAuth(err = "") {
   let mode = localStorage.getItem("pf-known") ? "login" : "register";
   const draw = () => {
     app.innerHTML = `<main class="auth">
-      <div class="brand"><img src="icons/logo.svg?v=2" alt="Pflegekreis-Logo" width="56" height="56"><div><h1>Pflegekreis</h1><p class="muted">Pflege gemeinsam organisieren</p></div></div>
-      ${inv ? `<div class="banner" id="inv-banner">Du wurdest eingeladen. Erstelle ein Konto oder melde dich an – danach bist du sofort in der Familie.</div>` : `<h2 class="hero">Weniger Chaos.<br>Mehr Zeit füreinander.</h2><p class="muted lead">Aufgaben, Termine und Neuigkeiten rund um eure Liebsten – für die ganze Familie an einem Ort.</p>`}
+      ${authHead(inv ? "Du bist eingeladen." : "Weniger Chaos.<br>Mehr Zeit füreinander.")}
+      ${inv ? `<div class="banner" id="inv-banner">Erstelle ein Konto oder melde dich an – danach bist du sofort in der Familie.</div>` : ""}
       ${DEMO ? `<div class="banner demo">Demo-Modus: Alles bleibt nur in diesem Browser. <button class="link" id="demo-fill">Mit Beispielfamilie ansehen</button></div>` : ""}
       ${accList().length ? `<div class="card list-card acc-auth"><p class="muted small">Auf diesem Gerät angemeldet – zum Wechseln antippen:</p>${accRows(null)}</div>` : ""}
       <div class="seg" role="tablist"><button data-m="register" class="${mode === "register" ? "on" : ""}">Neu hier</button><button data-m="login" class="${mode === "login" ? "on" : ""}">Anmelden</button></div>
       <form id="authf" class="card form" autocomplete="on">
-        ${mode === "register" ? `<p class="step">Schritt 1 von 3 · Konto anlegen</p><label class="f" for="a-display">Dein Name</label><input class="inp" id="a-display" name="display" placeholder="z. B. Sascha" required maxlength="40" autocomplete="name">` : ""}
+        ${mode === "register" ? `${stepTrail(1)}<label class="f" for="a-display">Dein Name</label><input class="inp" id="a-display" name="display" placeholder="z. B. Sascha" required maxlength="40" autocomplete="name" aria-describedby="a-display-h"><p class="fh" id="a-display-h">So sieht dich deine Familie.</p>` : ""}
         <label class="f" for="a-user">Benutzername</label>
-        <input class="inp" id="a-user" name="username" placeholder="z. B. sascha" required autocapitalize="none" autocomplete="username" minlength="3" maxlength="24">
+        <input class="inp" id="a-user" name="username" placeholder="z. B. sascha" required autocapitalize="none" autocomplete="username" minlength="3" maxlength="24"${mode === "register" ? ` aria-describedby="a-user-h"` : ""}>
+        ${mode === "register" ? `<p class="fh" id="a-user-h">Damit meldest du dich später an.</p>` : ""}
         <label class="f" for="a-pw">Passwort</label>
-        <input class="inp" id="a-pw" name="password" type="password" required minlength="${mode === "register" ? 8 : 1}" autocomplete="${mode === "register" ? "new-password" : "current-password"}" placeholder="${mode === "register" ? "mindestens 8 Zeichen" : ""}">
-        ${mode === "register" ? `<label class="cbx"><input type="checkbox" name="consent" required><span>Ich habe die <a href="datenschutz.html" target="_blank" rel="noopener">Datenschutzerklärung</a> gelesen. Meine Angaben werden gespeichert und nur den Mitgliedern meiner Familie angezeigt.</span></label>
-        <label class="cbx"><input type="checkbox" name="consent_health" required><span>${CONSENT_HEALTH}</span></label>
+        ${pwWrap("a-pw", `name="password" type="password" required minlength="${mode === "register" ? 8 : 1}" autocomplete="${mode === "register" ? "new-password" : "current-password"}" placeholder="${mode === "register" ? "mindestens 8 Zeichen" : ""}"`)}
+        ${mode === "register" ? `${agreeBox("consent", CONSENT_PRIVACY_SHORT, CONSENT_PRIVACY)}
+        ${agreeBox("consent_health", CONSENT_HEALTH_SHORT, CONSENT_HEALTH)}
         ${C.captchaSiteKey ? `<div id="captcha" class="captcha"></div>` : ""}` : ""}
         <p class="err">${esc(err)}</p>
         <button class="btn block big" type="submit">${mode === "register" ? "Konto erstellen" : "Anmelden"}</button>
       </form>
-      ${mode === "login" ? `<p class="forgot"><span class="ico ln">${ICON.key}</span><span><b>Passwort vergessen?</b> Frag den Admin deiner Familie – er kann dir unter Einstellungen (Kürzel oben rechts) › Mitglieder ein Einmal-Passwort erzeugen.</span></p>` : ""}
-      <p class="muted small center">Keine E-Mail nötig. Nur deine Familie sieht eure Daten.</p>
+      ${mode === "login" ? `<p class="forgot"><span class="ico ln">${ICON.key}</span><span><b>Passwort vergessen?</b> Frag den Admin deiner Familie nach einem neuen Passwort.</span></p>` : ""}
+      <p class="auth-note">Keine E-Mail nötig. Nur deine Familie sieht eure Daten.</p>
       ${LEGAL}
     </main>`;
     if (mode === "register" && C.captchaSiteKey) mountCaptcha();
     $$(".seg button").forEach((b) => (b.onclick = () => { mode = b.dataset.m; err = ""; draw(); }));
     $$("[data-acc]").forEach((b) => (b.onclick = () => accSwitch(b.dataset.acc)));
     if ($("#demo-fill")) $("#demo-fill").onclick = async () => { await API.seedDemo(); location.replace(location.pathname + "?nosplash" + location.hash); };
+    bindAuthExtras();
     $("#authf").onsubmit = async (e) => {
       e.preventDefault();
       const v = fd(e.target), username = String(v.username).trim().toLowerCase(), btn = e.target.querySelector("button[type=submit]");
@@ -855,7 +905,7 @@ function renderOnboarding(step = 2) {
   if (step === 2) {
     const back = S.fams.length ? `<p class="center"><button class="link" id="ob-back">Zurück zu „${esc(S.fams[0].name)}“</button></p>` : "";
     app.innerHTML = `<main class="auth">
-      <p class="step">Schritt 2 von 3</p>
+      ${stepTrail(2)}
       <h2 class="hero sm">Hallo ${esc(S.me?.display_name || "")}!<br>Gründe eure Familie.</h2>
       <form id="famf" class="card form">
         <label class="f" for="f-name">Name der Familie</label>
@@ -889,7 +939,7 @@ function renderOnboarding(step = 2) {
   }
   const f = S.fams.find((x) => x.id === S.fid);
   app.innerHTML = `<main class="auth">
-    <p class="step">Schritt 3 von 3</p>
+    ${stepTrail(3)}
     <h2 class="hero sm">Für wen sorgt ihr?</h2>
     <p class="muted lead">Lege die Person an, um die ihr euch kümmert. Weitere kannst du jederzeit ergänzen.</p>
     <form id="senf" class="card form">
@@ -2991,7 +3041,7 @@ function sosOffline(snap, sel) {
 // PDF-Bausteine erst bei Bedarf laden (lokal, vom Service Worker auch offline vorgehalten)
 let pdfLib = null;
 const loadScript = (src) => new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(new Error("PDF-Baustein konnte nicht geladen werden – bitte Verbindung prüfen")); document.head.appendChild(s); });
-const needPdf = () => (pdfLib ||= (window.jspdf ? Promise.resolve() : loadScript("vendor/jspdf.umd.min.js")).then(() => (window.PF_PDF ? 0 : loadScript("pdf.js?v=1793626260"))).then(() => window.PF_PDF).catch((e) => { pdfLib = null; throw e; }));
+const needPdf = () => (pdfLib ||= (window.jspdf ? Promise.resolve() : loadScript("vendor/jspdf.umd.min.js")).then(() => (window.PF_PDF ? 0 : loadScript("pdf.js?v=1795963035"))).then(() => window.PF_PDF).catch((e) => { pdfLib = null; throw e; }));
 const fileSafe = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "");
 // Ergebnis: Teilen (iPhone: „In Dateien sichern“, AirDrop, Mail …), Öffnen, Herunterladen
 function pdfOut(box, blob, name) {
