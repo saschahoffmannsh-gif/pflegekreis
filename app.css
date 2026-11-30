@@ -810,9 +810,6 @@ html.splashing,html.splashing body{overflow:hidden}
 .inp-u{position:relative;display:block}.inp-u small{position:absolute;right:12px;top:50%;transform:translateY(-50%);color:var(--muted);font-size:13px;pointer-events:none}
 .inp.big{font-size:22px;font-weight:650;font-variant-numeric:tabular-nums;padding-right:54px}
 .grid3 .inp.big{padding-right:46px}.grid3 .inp-u small{right:8px;font-size:12px}
-.vtf .vtr{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
-.vtf .vtl{font-size:14px;flex:1}.vtf .vtl small{display:block}
-.vtf .vtv{display:flex;align-items:center;gap:6px}.vtf .vtv .inp{width:72px;text-align:center;padding:8px 6px;min-height:42px}
 .choice.on{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc-soft)}
 .daylist .grp.dpart{margin:14px 2px 4px;font-size:14px;color:var(--muted);font-weight:650}
 /* Phase 23: Zuständigkeit – „Für dich“ (petrol), „Offen“ (+ Übernehmen), andere mit Kürzel */
@@ -1365,6 +1362,12 @@ body.kb #app{top:var(--vv-off,0px);height:var(--vvh,100dvh);max-height:var(--vvh
 .nav{position:relative;left:auto;right:auto;bottom:auto;transform:none;flex:none;width:min(640px,100%);margin:0 auto;align-self:center;z-index:40}
 .page,.auth,.sr-page{overflow-x:clip;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:manipulation}
 .page{width:100%;padding-bottom:28px}
+.wait{padding-top:24px}
+.wait .card h2{margin-bottom:8px}
+.join-ask{display:flex;align-items:center;gap:8px;flex-wrap:wrap;cursor:default}
+.join-ask>span:nth-child(2){flex:1;min-width:0}
+.join-act{display:flex;gap:8px;flex:1 1 100%}
+.join-act .btn{min-height:44px;font-size:16px;flex:1}
 .srv{display:flex;flex-direction:column;min-height:0;height:auto;padding-bottom:0}
 .sr-top{position:relative;top:auto;flex:none}
 .hhtabs,.pplchips,.chips,.pchips,.wkstrip,.tabs,.ocols,.seg{max-width:100%;min-width:0;overscroll-behavior-x:contain}
@@ -1374,6 +1377,7 @@ body.kb #app{top:var(--vv-off,0px);height:var(--vvh,100dvh);max-height:var(--vvh
 button,.nav,.nav a,.nav-new,.chip,.hht,.ppl,.otake,.hhtake,.top,.sr-top{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
 .nav a:active,.chip:active,.hht:active,.ppl:active,.task:active,.appt:active{transform:scale(.98)}
 input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),textarea,select{font-size:max(16px,1em)}
+.sr-bp input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),.sr-one input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]){font-size:1.8em}
 .sr-page{flex:1 1 auto;min-height:0;width:100%}
 @media (hover:hover) and (pointer:fine){
   .tl-del:hover{background:var(--bad-soft);color:var(--bad)}

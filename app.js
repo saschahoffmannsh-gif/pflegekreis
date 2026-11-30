@@ -70,16 +70,21 @@ function liveBackend() {
       if (j.session?.access_token) { await sb.auth.setSession(j.session); delete j.session; }
       return j;
     },
-    async me(uid) { return chk(await sb.from("pf_profiles").select("id,username,display_name,consent_health_at,must_change_password").eq("id", uid).maybeSingle()); },
+    async me(uid) { return chk(await sb.from("pf_profiles").select("id,username,display_name,consent_health_at,consent_version,must_change_password").eq("id", uid).maybeSingle()); },
     async families(uid) {
-      const d = chk(await sb.from("pf_members").select("role, senior_id, pf_families(id,name,invite_code,invite_expires_at,created_at,retention_months)").eq("user_id", uid));
-      return (d || []).filter((m) => m.pf_families).map((m) => ({ ...m.pf_families, role: m.role, senior_id: m.senior_id || null }));
+      const rows = chk(await sb.rpc("pf_my_memberships")) || [];
+      const open = rows.filter((r) => r.status === "approved" && r.role !== "senior").map((r) => r.family_id);
+      const extra = open.length ? chk(await sb.from("pf_families").select("id,name,invite_code,invite_expires_at,created_at,retention_months").in("id", open)) || [] : [];
+      return rows.map((r) => {
+        const more = extra.find((f) => f.id === r.family_id) || {};
+        return { id: r.family_id, name: r.name, role: r.role, senior_id: r.senior_id || null, status: r.status || "approved", created_at: more.created_at, retention_months: more.retention_months, invite_code: more.invite_code, invite_expires_at: more.invite_expires_at };
+      });
     },
     async load(fid, uid) {
       const since = new Date(Date.now() - 30 * 864e5).toISOString();
       const yday = (() => { const d = new Date(); d.setDate(d.getDate() - 7); return d.toLocaleDateString("sv-SE"); })(); // 7 Tage für Tagebuch/Woche
       const [members, seniors, tasks, appts, contacts, notes, prefs, meds, doses, care, handoffs, vitals, shifts] = await Promise.all([
-        sb.from("pf_members").select("user_id,role,senior_id,joined_at,pf_profiles(display_name,username)").eq("family_id", fid),
+        sb.from("pf_members").select("user_id,role,status,senior_id,joined_at,pf_profiles(display_name,username)").eq("family_id", fid),
         sb.from("pf_seniors").select("*").eq("family_id", fid).order("created_at"),
         sb.from("pf_tasks").select("*").eq("family_id", fid).or(`status.neq.done,completed_at.gte.${since}`).limit(500),
         sb.from("pf_appointments").select("*").eq("family_id", fid).gte("starts_at", new Date(Date.now() - 62 * 864e5).toISOString()).order("starts_at").limit(500),
@@ -94,7 +99,7 @@ function liveBackend() {
         sb.from("pf_carer_shifts").select("*").eq("family_id", fid).limit(1000),
       ]);
       return {
-        members: chk(members).map((m) => ({ user_id: m.user_id, role: m.role, senior_id: m.senior_id || null, joined_at: m.joined_at, display_name: m.pf_profiles?.display_name ?? "?", username: m.pf_profiles?.username ?? "" })),
+        members: chk(members).map((m) => ({ user_id: m.user_id, role: m.role, status: m.status || "approved", senior_id: m.senior_id || null, joined_at: m.joined_at, display_name: m.pf_profiles?.display_name ?? "?", username: m.pf_profiles?.username ?? "" })),
         seniors: chk(seniors), tasks: chk(tasks), appts: chk(appts), contacts: chk(contacts), notes: chk(notes), prefs: prefs.data || null, meds: chk(meds), doses: chk(doses), care: chk(care), handoffs: chk(handoffs), vitals: chk(vitals),
         shifts: shifts.error ? [] : shifts.data || [], // Einsatzplan (fehlt die Tabelle noch, läuft die App ohne)
       };
@@ -162,12 +167,13 @@ const CARE = {
 // nur in der Senioren-Ansicht („Wie geht's mir?“, „Hilfe holen“) – nicht als Schnell-Chips für Helfer
 const CARE_SR = { mood_ok: { e: "😐", n: "Geht so" }, mood_bad: { e: "☹️", n: "Fühlt sich nicht gut", imp: true }, help: { e: "🔔", n: "Hat um Hilfe gebeten", imp: true } };
 const careK = (k) => CARE[k] || CARE_SR[k] || { e: "•", n: k };
-const CONSENT_HEALTH = "Ich willige ausdrücklich ein, dass Pflegekreis die Gesundheitsdaten, die ich und meine Familie eintragen (z. B. Medikamente, Allergien, Befinden), speichert und den Mitgliedern meiner Familie anzeigt (Art. 9 Abs. 2 lit. a DSGVO). Ich kann das jederzeit widerrufen, z. B. indem ich mein Konto lösche.";
+const CONSENT_VERSION = "2026-11-30";
+const CONSENT_HEALTH = "Ich willige ausdrücklich ein, dass Pflegekreis Gesundheitsdaten speichert und nur meiner Familie zeigt, um die Pflege gemeinsam zu organisieren. Gesundheitsdaten sind hier Medikamente, Messwerte, Tagebuch und Termine. Ich kann diese Einwilligung jederzeit widerrufen (Art. 9 Abs. 2 lit. a, Art. 7 Abs. 3 DSGVO). Mehr steht in der Datenschutzerklärung.";
 const PRIVACY_HREF = `<a href="datenschutz.html" target="_blank" rel="noopener">Datenschutzerklärung</a>`;
 const CONSENT_PRIVACY = `Ich habe die ${PRIVACY_HREF} gelesen. Meine Angaben werden gespeichert und nur den Mitgliedern meiner Familie angezeigt.`;
 // Kurze Fassung am Häkchen; der volle Wortlaut bleibt im Text (aufklappbar) und in der Datenschutzerklärung.
 const CONSENT_PRIVACY_SHORT = `Ich habe die ${PRIVACY_HREF} gelesen. Meine Angaben werden gespeichert und nur meiner Familie angezeigt.`;
-const CONSENT_HEALTH_SHORT = "Ich willige ausdrücklich ein, Gesundheitsdaten zu speichern und nur meiner Familie zu zeigen. Ich kann das jederzeit widerrufen.";
+const CONSENT_HEALTH_SHORT = `Ich willige ausdrücklich ein: Gesundheitsdaten (Medikamente, Messwerte, Tagebuch, Termine) dürfen gespeichert werden, um die Pflege gemeinsam zu organisieren. Widerruf jederzeit. ${PRIVACY_HREF}`;
 function agreeBox(name, summary, full) {
   const id = "agree-" + name;
   return `<label class="cbx agree"><input type="checkbox" name="${name}" required aria-describedby="${id}"><span class="agree-t"><span class="agree-sum">${summary}</span><span class="more-full" id="${id}" hidden>${full}</span> <button type="button" class="more" aria-expanded="false" aria-controls="${id}">Mehr erfahren</button></span></label>`;
@@ -667,9 +673,11 @@ async function busy(btn, fn, quiet = false) {
 const call = (action, body = {}) => API.fn(action, { family_id: S.fid, ...body });
 const fd = (form) => Object.fromEntries(new FormData(form).entries());
 // ---------- Einverständnis der betreuten Person (Phase 30) ----------
-const CONSENT_PERSON = "Ich pflege diese Person, und sie (bzw. ihre Vollmacht oder ihr Betreuer) ist einverstanden, dass ihre Daten hier für die Familie gespeichert werden.";
-const CSRC = { self: "Die Person selbst", proxy: "Vollmacht / Betreuer" };
+const CONSENT_PERSON = "Ich bestätige: Die betreute Person hat ausdrücklich eingewilligt, dass ihre Gesundheitsdaten hier für die Familie gespeichert werden – oder ich darf rechtlich für sie handeln (Vorsorgevollmacht oder Betreuung).";
+const CONSENT_PERSON_MANY = "Ich bestätige: Die betreuten Personen haben ausdrücklich eingewilligt, dass ihre Gesundheitsdaten hier für die Familie gespeichert werden – oder ich darf rechtlich für sie handeln (Vorsorgevollmacht oder Betreuung).";
+const CSRC = { self: "Die Person selbst", proxy: "Vorsorgevollmacht / Betreuung" };
 const consentBlock = (txt = CONSENT_PERSON) => `<div class="consent-box"><label class="cbx"><input type="checkbox" name="consent" required><span>${txt}</span></label>
+  <p class="fh">Die betreute Person kann die Einwilligung jederzeit widerrufen.</p>
   <p class="csrc-l">Wer hat zugestimmt? <span class="muted">(optional)</span></p>
   <div class="seg small csrc" role="group" aria-label="Wer hat zugestimmt?">${Object.entries(CSRC).map(([k, l]) => `<button type="button" data-csrc="${k}" aria-pressed="false">${l}</button>`).join("")}</div>
   <input type="hidden" name="consent_source" value=""></div>`;
@@ -690,10 +698,10 @@ function consentSheet(sid) {
   const list = sid ? noConsent().filter((x) => x.id === sid) : noConsent(); if (!list.length) return;
   const names = joinDe(list.map((x) => x.name));
   const { sh, close } = openSheet(`<h2>Einverständnis bestätigen</h2>
-    <p class="muted small">Damit alles sauber ist: Bitte bestätige einmal, dass ${list.length === 1 ? esc(names) + " einverstanden ist" : esc(names) + " einverstanden sind"} (oder ihre Vollmacht bzw. ihr Betreuer). Pflegekreis funktioniert auch ohne diese Bestätigung weiter.</p>
+    <p class="muted small">Damit alles sauber ist: Bitte bestätige einmal, dass ${list.length === 1 ? esc(names) + " einverstanden ist" : esc(names) + " einverstanden sind"}, Gesundheitsdaten hier zu speichern – oder dass du mit Vorsorgevollmacht oder Betreuung handeln darfst. Pflegekreis funktioniert auch ohne diese Bestätigung weiter.</p>
     <form id="cf" class="form">
       ${list.length > 1 ? `<div class="cpeople">${list.map((x) => `<label class="cbx"><input type="checkbox" name="sid" value="${x.id}" checked><span>${sAva(x, "xxs")} ${esc(x.name)}</span></label>`).join("")}</div>` : ""}
-      ${consentBlock(list.length === 1 ? CONSENT_PERSON : "Ich pflege diese Personen, und sie (bzw. ihre Vollmacht oder ihr Betreuer) sind einverstanden, dass ihre Daten hier für die Familie gespeichert werden.")}
+      ${consentBlock(list.length === 1 ? CONSENT_PERSON : CONSENT_PERSON_MANY)}
       <div class="btns"><button type="button" class="btn ghost" id="cf-later">Später</button><button class="btn" type="submit">Bestätigen</button></div>
     </form>`, "consent");
   bindConsent(sh);
@@ -743,14 +751,20 @@ async function boot() {
     app.innerHTML = `<div class="boot"><p>Pflegekreis konnte nicht laden.</p><p class="muted">${esc(e.message)}</p><button class="btn" onclick="location.reload()">Neu laden</button></div>`;
   }
 }
-// Einwilligung Art. 9 DSGVO: bestehende Konten (vor Oktober 2026 angelegt) werden einmalig gefragt
+// Einwilligung Art. 9: fehlt der Zeitpunkt oder die aktuelle Textversion, einmal nachfragen
+function needsHealthConsent(me) {
+  if (!me) return false;
+  if (me.consent_health_at === null) return true;
+  if (!me.consent_health_at) return false;
+  return me.consent_version !== CONSENT_VERSION;
+}
 async function consentGate() {
-  if (!S.me || S.me.consent_health_at !== null) return;
+  if (!needsHealthConsent(S.me)) return;
   await new Promise((resolve) => {
     app.innerHTML = `<main class="auth consent-gate">
       ${authHead("Kurz noch deine Zustimmung")}
       <form id="cgf" class="card form">
-        <p>In Pflegekreis tragt ihr auch <b>Gesundheitsdaten</b> ein – z. B. Medikamente, Allergien oder „hat Schmerzen“. Dafür brauchen wir einmalig deine ausdrückliche Einwilligung.</p>
+        <p>Für Gesundheitsdaten brauchen wir deine ausdrückliche Einwilligung in der aktuellen Fassung. Ohne sie kann Pflegekreis nicht genutzt werden.</p>
         ${agreeBox("consent_health", CONSENT_HEALTH_SHORT, CONSENT_HEALTH)}
         <p class="err"></p>
         <button class="btn block big" type="submit">Zustimmen und weiter</button>
@@ -760,7 +774,7 @@ async function consentGate() {
     </main>`;
     $("#cgf").onsubmit = async (e) => {
       e.preventDefault();
-      try { await busy(e.target.querySelector("button[type=submit]"), () => API.fn("consent_save", { consent_health: true })); S.me.consent_health_at = new Date().toISOString(); resolve(); }
+      try { await busy(e.target.querySelector("button[type=submit]"), () => API.fn("consent_save", { consent_health: true })); S.me.consent_health_at = new Date().toISOString(); S.me.consent_version = CONSENT_VERSION; resolve(); }
       catch (ex) { $("#cgf .err").textContent = ex.message; }
     };
     $("#cg-lo").onclick = logout;
@@ -769,9 +783,9 @@ async function consentGate() {
 }
 // Passwort-Felder (Ändern / nach Admin-Reset) – Prüfung mit deutschen Meldungen statt Browser-Blasen
 const pwFields = (withOld) => `${withOld ? `<label class="f" for="pw-old">Bisheriges Passwort</label><input class="inp" id="pw-old" name="old" type="password" required autocomplete="current-password">` : ""}
-  <label class="f" for="pw-new1">Neues Passwort</label><input class="inp" id="pw-new1" name="new1" type="password" required maxlength="72" autocomplete="new-password" placeholder="mindestens 8 Zeichen">
+  <label class="f" for="pw-new1">Neues Passwort</label><input class="inp" id="pw-new1" name="new1" type="password" required maxlength="72" autocomplete="new-password" placeholder="mindestens 10 Zeichen">
   <label class="f" for="pw-new2">Neues Passwort wiederholen</label><input class="inp" id="pw-new2" name="new2" type="password" required maxlength="72" autocomplete="new-password">`;
-const pwProblem = (v) => String(v.new1 || "").length < 8 ? "Das neue Passwort braucht mindestens 8 Zeichen" : v.new1 !== v.new2 ? "Die beiden neuen Passwörter stimmen nicht überein" : v.old !== undefined && v.old === v.new1 ? "Das neue Passwort muss sich vom bisherigen unterscheiden" : "";
+const pwProblem = (v) => String(v.new1 || "").length < 10 ? "Das neue Passwort braucht mindestens 10 Zeichen" : v.new1 !== v.new2 ? "Die beiden neuen Passwörter stimmen nicht überein" : v.old !== undefined && v.old === v.new1 ? "Das neue Passwort muss sich vom bisherigen unterscheiden" : "";
 // Nach Admin-Reset: beim ersten Login eigenes Passwort festlegen
 async function pwGate() {
   if (!S.me?.must_change_password) return;
@@ -798,6 +812,7 @@ async function pwGate() {
     $("#pwg-lo").onclick = logout;
   });
 }
+// TOTP bleibt aus: Auth ist mit anderen Apps im selben Supabase-Projekt geteilt.
 function passwordSheet() {
   const { sh, close } = openSheet(`<h2>Passwort ändern</h2><p class="muted">Danach wirst du auf deinen anderen Geräten abgemeldet.</p>
     <form id="pwf" class="form" autocomplete="on"><input type="text" name="username" value="${esc(S.me.username)}" autocomplete="username" hidden>${pwFields(true)}<p class="err"></p>
@@ -833,18 +848,45 @@ async function afterLogin() {
   if (inv) {
     localStorage.removeItem("pf-invite");
     try {
-      if (!S.fams.length) { const r = await API.fn("join_family", { code: inv }); S.fams = await API.families(S.uid); S.fid = r.family.id; S.onboard = null; toast(`Willkommen in „${r.family.name}“!`); }
-      else { const info = await API.fn("invite_info", { code: inv }); if (await confirmSheet("Einladung annehmen?", `Möchtest du „${info.name}“ beitreten?`, "Beitreten", false)) { const r = await API.fn("join_family", { code: inv }); S.fams = await API.families(S.uid); S.fid = r.family.id; } }
+      if (!S.fams.length) { const r = await API.fn("join_family", { code: inv }); S.fams = await API.families(S.uid); S.fid = r.family.id; S.onboard = null; toast(r.status === "pending" ? `Anfrage an „${r.family.name}“ ist raus. Ein Admin schaltet dich frei.` : `Willkommen in „${r.family.name}“!`); }
+      else { const info = await API.fn("invite_info", { code: inv }); if (await confirmSheet("Einladung annehmen?", `Möchtest du „${info.name}“ beitreten? Ein Admin schaltet dich frei.`, "Anfragen", false)) { const r = await API.fn("join_family", { code: inv }); S.fams = await API.families(S.uid); if (r.status === "approved") S.fid = r.family.id; else toast(`Anfrage an „${r.family.name}“ ist raus.`); } }
     } catch (e) { toast(e.message, 4500); }
   }
   // neu hinzugefügtes Konto (Konto-Wechsler) bzw. Sitzung des aktiven Kontos in der Geräteliste aktuell halten
   let added = false; try { added = !!sessionStorage.getItem("pf-acc-add"); sessionStorage.removeItem("pf-acc-add"); } catch {}
-  if (!S.fams.length) { accRemember(added); return renderOnboarding(); }
+  if (!S.fams.length) { accRemember(added); S.pendingFamily = null; return renderOnboarding(); }
+  const approved = S.fams.filter((f) => (f.status || "approved") === "approved");
+  const waiting = S.fams.filter((f) => f.status === "pending");
+  if (!approved.length) { accRemember(added); S.fid = waiting[0].id; localStorage.setItem("pf-fid", S.fid); return renderWait(waiting[0]); }
+  S.pendingFamily = null;
   S.onboard = null;
-  if (!S.fams.some((f) => f.id === S.fid)) S.fid = S.fams[0].id;
+  if (!approved.some((f) => f.id === S.fid)) S.fid = approved[0].id;
   accRemember(added);
   if (added) toast(`${S.me.display_name} ist jetzt auf diesem Gerät – wechseln über das Kürzel oben rechts`, 4500);
   await openFamily(S.fid);
+}
+let waitTimer = null;
+function renderWait(f) {
+  S.pendingFamily = f; S.onboard = null;
+  clearInterval(waitTimer);
+  app.innerHTML = `<main class="page wait" id="page">
+    <header class="top"><h1>Pflegekreis</h1></header>
+    <div class="card">
+      <h2>Warten auf Freigabe</h2>
+      <p>Deine Anfrage an <b>${esc(f.name)}</b> ist da. Ein Admin schaltet dich frei. Bis dahin siehst du keine Daten dieser Familie.</p>
+      <button class="btn ghost block" id="wait-out" type="button">Abmelden</button>
+    </div>
+  </main>`;
+  $("#wait-out").onclick = () => { clearInterval(waitTimer); logout(); };
+  waitTimer = setInterval(async () => {
+    try {
+      const fams = await API.families(S.uid);
+      const row = fams.find((x) => x.id === f.id);
+      const ok = fams.filter((x) => (x.status || "approved") === "approved");
+      if (row && (row.status || "approved") === "approved") { clearInterval(waitTimer); S.fams = fams; S.pendingFamily = null; await openFamily(row.id); }
+      else if (!row || row.status === "rejected") { clearInterval(waitTimer); S.fams = ok; S.pendingFamily = null; if (ok.length) await openFamily(ok[0].id); else { toast("Die Anfrage wurde abgelehnt"); renderOnboarding(); } }
+    } catch {}
+  }, 8000);
 }
 async function openFamily(fid) {
   S.fid = fid; localStorage.setItem("pf-fid", fid); S.photo = {}; S.onboard = null;
@@ -876,7 +918,7 @@ function renderAuth(err = "") {
   const draw = () => {
     app.innerHTML = `<main class="auth">
       ${authHead(inv ? "Du bist eingeladen." : "Weniger Chaos.<br>Mehr Zeit füreinander.")}
-      ${inv ? `<div class="banner" id="inv-banner">Erstelle ein Konto oder melde dich an – danach bist du sofort in der Familie.</div>` : ""}
+      ${inv ? `<div class="banner" id="inv-banner">Erstelle ein Konto oder melde dich an. Ein Admin schaltet dich danach frei.</div>` : ""}
       ${DEMO ? `<div class="banner demo">Demo-Modus: Alles bleibt nur in diesem Browser. <button class="link" id="demo-fill">Mit Beispielfamilie ansehen</button></div>` : ""}
       ${accList().length ? `<div class="card list-card acc-auth"><p class="muted small">Auf diesem Gerät angemeldet – zum Wechseln antippen:</p>${accRows(null)}</div>` : ""}
       <div class="seg" role="tablist"><button data-m="register" class="${mode === "register" ? "on" : ""}">Neu hier</button><button data-m="login" class="${mode === "login" ? "on" : ""}">Anmelden</button></div>
@@ -886,9 +928,10 @@ function renderAuth(err = "") {
         <input class="inp" id="a-user" name="username" placeholder="z. B. sascha" required autocapitalize="none" autocomplete="username" minlength="3" maxlength="24"${mode === "register" ? ` aria-describedby="a-user-h"` : ""}>
         ${mode === "register" ? `<p class="fh" id="a-user-h">Damit meldest du dich später an.</p>` : ""}
         <label class="f" for="a-pw">Passwort</label>
-        ${pwWrap("a-pw", `name="password" type="password" required minlength="${mode === "register" ? 8 : 1}" autocomplete="${mode === "register" ? "new-password" : "current-password"}" placeholder="${mode === "register" ? "mindestens 8 Zeichen" : ""}"`)}
+        ${pwWrap("a-pw", `name="password" type="password" required minlength="${mode === "register" ? 10 : 1}" autocomplete="${mode === "register" ? "new-password" : "current-password"}" placeholder="${mode === "register" ? "mindestens 10 Zeichen" : ""}"`)}
         ${mode === "register" ? `${agreeBox("consent", CONSENT_PRIVACY_SHORT, CONSENT_PRIVACY)}
         ${agreeBox("consent_health", CONSENT_HEALTH_SHORT, CONSENT_HEALTH)}
+        <label class="cbx agree"><input type="checkbox" name="age_16" required><span>Ich bin mindestens 16 Jahre alt.</span></label>
         ${C.captchaSiteKey ? `<div id="captcha" class="captcha"></div>` : ""}` : ""}
         <p class="err">${esc(err)}</p>
         <button class="btn block big" type="submit">${mode === "register" ? "Konto erstellen" : "Anmelden"}</button>
@@ -907,7 +950,7 @@ function renderAuth(err = "") {
       const v = fd(e.target), username = String(v.username).trim().toLowerCase(), btn = e.target.querySelector("button[type=submit]");
       try {
         await busy(btn, async () => {
-          if (mode === "register") await API.fn("signup", { username, password: v.password, display_name: v.display, consent: !!v.consent, consent_health: !!v.consent_health, captcha_token: captchaToken() });
+          if (mode === "register") await API.fn("signup", { username, password: v.password, display_name: v.display, consent: !!v.consent, consent_health: !!v.consent_health, age_16: !!v.age_16, captcha_token: captchaToken() });
           await API.signIn(username, v.password);
         });
         localStorage.setItem("pf-known", "1");
@@ -938,7 +981,8 @@ function renderOnboarding(step = 2) {
       <form id="joinf" class="card form">
         <label class="f" for="j-code">Einladungscode</label>
         <input class="inp code" id="j-code" name="code" required maxlength="16" placeholder="z. B. K7P2QX9MZT" autocapitalize="characters" autocomplete="off" spellcheck="false">
-        <button class="btn block ghost big" type="submit">Familie beitreten</button>
+        <p class="fh">Ein Admin der Familie schaltet dich frei. Vorher siehst du keine Daten.</p>
+        <button class="btn block ghost big" type="submit">Anfrage senden</button>
       </form>
       ${back}<p class="center"><button class="link" id="lo">Abmelden</button></p>
     </main>`;
@@ -953,6 +997,8 @@ function renderOnboarding(step = 2) {
       e.preventDefault(); const code = fd(e.target).code;
       const r = await busy(e.target.querySelector("button"), () => API.fn("join_family", { code })).catch(() => null);
       if (!r) return;
+      S.fams = await API.families(S.uid);
+      if (r.status === "pending") { toast(`Anfrage an „${r.family.name}“ ist raus. Ein Admin schaltet dich frei.`); return renderWait(S.fams.find((f) => f.id === r.family.id) || { id: r.family.id, name: r.family.name, status: "pending" }); }
       toast(`Willkommen in „${r.family.name}“!`); location.hash = "#/"; await openFamily(r.family.id);
     };
     if ($("#ob-back")) $("#ob-back").onclick = () => openFamily(S.fams.some((f) => f.id === S.fid) ? S.fid : S.fams[0].id);
@@ -972,7 +1018,7 @@ function renderOnboarding(step = 2) {
     </form>
     <div class="card invite">
       <h3>Familie einladen</h3>
-      <p class="muted">Schick den Link an Geschwister, Partner oder Kinder:</p>
+      <p class="muted">Schick den Link an Geschwister, Partner oder Kinder. Der Code gilt einmal. Ein Admin schaltet frei.</p>
       <div class="codebox">${esc(f?.invite_code || "")}</div>${invNote(f, true)}
       <div class="btns"><button class="btn ghost" id="share">Link teilen</button><button class="btn ghost" id="copy">Kopieren</button></div>
     </div>
@@ -1291,6 +1337,7 @@ const fabCtx = (act, label, sid = "") => { FAB = { act, label, sid }; return "";
 const navNew = () => { const f = FAB || { act: "new-any", label: "Neu", sid: "" };
   return `<button type="button" class="nav-new" data-act="${f.act}"${f.sid ? ` data-sid="${f.sid}"` : ""} aria-label="${f.label === "Neu" ? "Neu anlegen" : "Eintrag hinzufügen"}"><i>${ICON.plus}</i><span>${f.label}</span></button>`; };
 function render(soft = false) {
+  if (S.pendingFamily) return renderWait(S.pendingFamily);
   if (!S.D || S.onboard) return;
   const r = route();
   document.body.classList.toggle("sr-mode", isSenior());
@@ -1434,9 +1481,16 @@ function animRings(root) {
   });
 }
 function famSwitcher() {
-  const { sh, close } = openSheet(`<h2>Familie wählen</h2><div class="list">${S.fams.map((f) => `<button class="row-btn ${f.id === S.fid ? "on" : ""}" data-f="${f.id}"><b>${esc(f.name)}</b><span class="muted">${f.role === "admin" ? "Admin" : "Mithelfer"}</span></button>`).join("")}</div>
+  const label = (f) => f.status === "pending" ? "wartet auf Freigabe" : f.role === "admin" ? "Admin" : f.role === "senior" ? "Senior" : "Mithelfer";
+  const { sh, close } = openSheet(`<h2>Familie wählen</h2><div class="list">${S.fams.map((f) => `<button class="row-btn ${f.id === S.fid && f.status !== "pending" ? "on" : ""}" data-f="${f.id}"><b>${esc(f.name)}</b><span class="muted">${label(f)}</span></button>`).join("")}</div>
     <div class="btns"><button class="btn ghost" id="fs-new">Weitere Familie gründen oder beitreten</button></div>`);
-  $$("[data-f]", sh).forEach((b) => (b.onclick = async () => { close(); if (b.dataset.f !== S.fid) { location.hash = "#/"; await openFamily(b.dataset.f); } }));
+  $$("[data-f]", sh).forEach((b) => (b.onclick = async () => {
+    close();
+    const f = S.fams.find((x) => x.id === b.dataset.f);
+    if (!f || f.id === S.fid && f.status !== "pending") return;
+    if (f.status === "pending") return renderWait(f);
+    location.hash = "#/"; await openFamily(f.id);
+  }));
   $("#fs-new", sh).onclick = () => { close(); S.unsub?.(); S.unsub = null; renderOnboarding(2); };
 }
 
@@ -1844,11 +1898,7 @@ const VK = {
 };
 const VORDER = ["bp", "glucose", "weight", "temp", "spo2"];
 const GCTX = { fasting: "nüchtern", before_meal: "vor dem Essen", after_meal: "nach dem Essen", bedtime: "vor dem Schlafen", other: "sonstiges" };
-const VDEF = { bp_sys: [90, 140], bp_dia: [60, 90], pulse: [50, 100], glu_pre: [70, 130], glu_post: [70, 180], temp: [36, 37.5], spo2: [94, 100] };
-const VTK = { bp_sys: "Blutdruck oben (systolisch)", bp_dia: "Blutdruck unten (diastolisch)", pulse: "Puls", glu_pre: "Zucker nüchtern / vor dem Essen", glu_post: "Zucker nach dem Essen / abends", weight: "Gewicht", temp: "Temperatur", spo2: "Sauerstoff (SpO₂)" };
-const VTR = { bp_sys: [60, 250], bp_dia: [30, 150], pulse: [25, 230], glu_pre: [20, 600], glu_post: [20, 600], weight: [20, 300], temp: [33, 43], spo2: [50, 100] };
 const MMOL = 18.016;
-const vTargets = (sid) => ({ ...VDEF, ...(senior(sid)?.vital_targets || {}) });
 const gluMmol = () => localStorage.getItem("pf-glu-unit") === "mmol";
 const gluU = () => (gluMmol() ? "mmol/l" : "mg/dl");
 const gluShow = (mg) => (gluMmol() ? fmtN(mg / MMOL, 1) : fmtN(mg, 0));
@@ -1860,29 +1910,20 @@ const vMain = (v) => v.kind === "bp" ? `${fmtN(v.v1)}/${fmtN(v.v2)}` : v.kind ==
 const vText = (v) => `${vMain(v)} ${vUnit(v.kind)}${v.pulse ? ` · Puls ${v.pulse}` : ""}${v.kind === "glucose" && v.context ? ` · ${GCTX[v.context]}` : ""}`;
 const gluKey = (ctx) => (ctx === "fasting" || ctx === "before_meal" ? "glu_pre" : "glu_post");
 // Keine medizinische Einordnung: Werte werden nur erfasst und angezeigt.
-function vClass() { return ""; }
-const VCL = { in: "", hi: "", lo: "" };
-const vPill = () => "";
 const vWhen = (iso) => { const d = isoDay(iso), t = today(); return `${d === t ? "heute" : d === addDays(t, -1) ? "gestern" : parseD(d).toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "numeric" })}, ${hm(iso)}`; };
 const vWho = (id) => (id === S.uid ? "du" : id ? nmPlain(id) : "");
 const vIco = (k, size = "") => `<span class="sico k-vit ${size}" aria-hidden="true">${ICON[VK[k].i]}</span>`;
-// Zielbereich als y-Intervall der Diagramme (Zucker: nüchtern-Band, nach dem Essen als gestrichelte Obergrenze)
-function vBands() { return []; }
 const vConv = (kind, y) => (kind === "glucose" && gluMmol() ? y / MMOL : y);
-// SVG-Liniendiagramm: Punkte über die Zeit, Zielbereich als sanftes Band
 function vChart(sid, kind, days, { w = 340, h = 170, spark = false } = {}) {
   const since = Date.now() - days * 864e5, xs = vOf(sid, kind).filter((v) => new Date(v.measured_at).getTime() >= since).reverse();
-  const bands = [], post = null;
   const series = kind === "bp" ? [xs.map((v) => [v, v.v1]), xs.map((v) => [v, v.v2])] : [xs.map((v) => [v, vConv(kind, Number(v.v1))])];
-  const ys = series.flat().map((p) => p[1]).concat(spark ? [] : bands.flat()).concat(post && !spark ? [vConv(kind, post[1])] : []);
+  const ys = series.flat().map((p) => p[1]);
   if (!xs.length) return spark ? `<svg class="vspark" viewBox="0 0 ${w} ${h}" aria-hidden="true"><path d="M2 ${h / 2}H${w - 2}" class="sp-empty"/></svg>` : `<div class="vchart-empty muted small">In diesem Zeitraum wurde nichts eingetragen.</div>`;
   let lo = Math.min(...ys), hi = Math.max(...ys); const padY = Math.max((hi - lo) * 0.12, kind === "temp" ? 0.2 : kind === "weight" ? 0.5 : 3); lo -= padY; hi += padY;
   const L = spark ? 2 : 34, R = spark ? 2 : 8, Tp = spark ? 3 : 10, B = spark ? 3 : 24;
   const t0 = spark ? new Date(xs[0].measured_at).getTime() : since, t1 = Date.now();
   const X = (t) => L + ((t - t0) / Math.max(1, t1 - t0)) * (w - L - R), Y = (y) => Tp + (1 - (y - lo) / (hi - lo)) * (h - Tp - B);
   let g = "";
-  for (const b of bands) g += `<rect class="vband" x="${L}" y="${Y(Math.min(hi, b[1])).toFixed(1)}" width="${w - L - R}" height="${Math.max(0, Y(Math.max(lo, b[0])) - Y(Math.min(hi, b[1]))).toFixed(1)}" rx="3"/>`;
-  if (post && !spark) g += `<path class="vpost" d="M${L} ${Y(vConv(kind, post[1])).toFixed(1)}H${w - R}"/>`;
   if (!spark) {
     const fmtY = (y) => fmtN(y, kind === "temp" || (kind === "glucose" && gluMmol()) || kind === "weight" ? 1 : 0);
     for (let i = 0; i <= 3; i++) { const y = lo + ((hi - lo) * i) / 3; g += `<text class="vax" x="${L - 6}" y="${(Y(y) + 4).toFixed(1)}" text-anchor="end">${fmtY(y)}</text><path class="vgl" d="M${L} ${Y(y).toFixed(1)}H${w - R}"/>`; }
@@ -1892,18 +1933,18 @@ function vChart(sid, kind, days, { w = 340, h = 170, spark = false } = {}) {
   series.forEach((pts, si) => {
     const d = pts.map(([v, y], i) => `${i ? "L" : "M"}${X(new Date(v.measured_at).getTime()).toFixed(1)} ${Y(y).toFixed(1)}`).join("");
     g += `<path class="vline ${si ? "l2" : ""}" d="${d}"/>`;
-    if (!spark || pts.length < 40) g += pts.map(([v, y]) => { const c = vClass(v); return `<circle class="vdot ${si ? "l2" : ""} ${c !== "in" && c ? "out" : ""}" cx="${X(new Date(v.measured_at).getTime()).toFixed(1)}" cy="${Y(y).toFixed(1)}" r="${spark ? 1.6 : pts.length > 60 ? 2.2 : 3.2}"/>`; }).join("");
+    if (!spark || pts.length < 40) g += pts.map(([v, y]) => `<circle class="vdot ${si ? "l2" : ""}" cx="${X(new Date(v.measured_at).getTime()).toFixed(1)}" cy="${Y(y).toFixed(1)}" r="${spark ? 1.6 : pts.length > 60 ? 2.2 : 3.2}"/>`).join("");
   });
   return `<svg class="${spark ? "vspark" : "vchart"}" viewBox="0 0 ${w} ${h}" ${spark ? 'aria-hidden="true"' : `role="img" aria-label="${esc(VK[kind].n)}: ${xs.length} Messungen in ${days} Tagen"`} preserveAspectRatio="none">${g}</svg>`;
 }
 function vTile(sid, kind, big) {
-  const xs = vOf(sid, kind), v = xs[0], c = v ? vClass(v) : "";
+  const xs = vOf(sid, kind), v = xs[0];
   if (!v) return `<button class="vtile ${big ? "big" : ""} empty" data-act="new-vital" data-sid="${sid}" data-kind="${kind}"><span class="vt-h">${vIco(kind, big ? "" : "sm")}<b>${VK[kind].n}</b></span><span class="vt-e muted small">${ICON.plus} Ersten Wert eintragen</span></button>`;
   const n7 = xs.filter((x) => new Date(x.measured_at).getTime() > Date.now() - 7 * 864e5).length;
-  return `<button class="vtile ${big ? "big" : ""} st-${c || "none"}" data-vital="${kind}" data-sid="${sid}" aria-label="${esc(VK[kind].n)}: ${esc(vText(v))}, ${esc(vWhen(v.measured_at))}${c ? ", " + VCL[c] : ""} – Verlauf öffnen">
+  return `<button class="vtile ${big ? "big" : ""}" data-vital="${kind}" data-sid="${sid}" aria-label="${esc(VK[kind].n)}: ${esc(vText(v))}, ${esc(vWhen(v.measured_at))} – Verlauf öffnen">
     <span class="vt-h">${vIco(kind, big ? "" : "sm")}<b>${VK[kind].n}</b>${big ? `<span class="chev">${ICON.chev}</span>` : ""}</span>
     <span class="vt-v"><b>${vMain(v)}</b><small>${vUnit(kind)}</small></span>
-    ${big ? `<span class="vt-x">${v.pulse ? `Puls ${v.pulse}` : ""}${v.kind === "glucose" && v.context ? GCTX[v.context] : ""}</span>${vPill(c)}` : c && c !== "in" ? vPill(c) : ""}
+    ${big ? `<span class="vt-x">${v.pulse ? `Puls ${v.pulse}` : ""}${v.kind === "glucose" && v.context ? GCTX[v.context] : ""}</span>` : ""}
     ${big ? vChart(sid, kind, 14, { w: 150, h: 34, spark: true }) : ""}
     <span class="vt-m">${esc(vWhen(v.measured_at))}${v.created_by ? ` · ${isCarer(v) ? "Pflegedienst" : esc(vWho(doerUid(v, v.created_by)))}` : ""}${big && n7 > 1 ? ` · ${n7}× in 7 Tagen` : ""}</span></button>`;
 }
@@ -2009,34 +2050,6 @@ function vitalForm(v, preset = {}) {
     renderBehind(); await reload().catch(() => {});
   };
   if ($("#vf-del", sh)) $("#vf-del", sh).onclick = async () => { if (await confirmSheet("Messwert löschen?", `${vText(v)} vom ${vWhen(v.measured_at)} wird entfernt.`)) { close(); await busy(null, () => call("vital_delete", { id: v.id })).catch(() => {}); S.D.vitals = (S.D.vitals || []).filter((x) => x.id !== v.id); renderBehind(); await reload().catch(() => {}); } };
-}
-function vTargetsForm(sid) {
-  const s = senior(sid); if (!s) return;
-  const T = vTargets(sid), mm = gluMmol();
-  const sh0 = (k, x) => (x == null ? "" : k.startsWith("glu") ? (mm ? fmtN(x / MMOL, 1) : String(x)) : String(x).replace(".", ","));
-  const unit = (k) => (k.startsWith("bp") ? "mmHg" : k === "pulse" ? "/min" : k.startsWith("glu") ? gluU() : k === "weight" ? "kg" : k === "temp" ? "°C" : "%");
-  const { sh, close } = openSheet(`<h2>Zielbereiche für ${esc(s.name)}</h2><p class="muted small">Am besten mit Hausarzt oder Diabetes-Praxis absprechen. Werte außerhalb werden nur neutral markiert.</p>
-    <form id="vtf" class="form vtf" novalidate>${Object.keys(VTK).map((k) => `<div class="vtr"><span class="vtl">${VTK[k]} <small class="muted">${unit(k)}</small></span><span class="vtv"><input class="inp" name="${k}_lo" inputmode="decimal" aria-label="${esc(VTK[k])} von" value="${sh0(k, T[k]?.[0])}" placeholder="von"><span>–</span><input class="inp" name="${k}_hi" inputmode="decimal" aria-label="${esc(VTK[k])} bis" value="${sh0(k, T[k]?.[1])}" placeholder="bis"></span></div>`).join("")}
-      <p class="muted small">Leer lassen = Standardwert. Beim Gewicht gibt es ohne Eintrag keine Einordnung.</p>
-      <p class="err" id="vt-e" role="alert"></p>
-      <div class="btns"><button type="button" class="btn ghost" id="vt-def">Standard</button><button class="btn" type="submit">Speichern</button></div></form>`);
-  const save = async (targets, btn) => {
-    const r = await busy(btn, () => call("vital_targets_save", { senior_id: sid, targets }), true).catch((er) => { $("#vt-e", sh).textContent = er.message; return null; });
-    if (!r) return; s.vital_targets = targets; close(); toast("Zielbereiche gespeichert"); renderBehind(); sheetRefresh?.(); await reload().catch(() => {});
-  };
-  $("#vt-def", sh).onclick = (e) => save(null, e.currentTarget);
-  $("#vtf", sh).onsubmit = (e) => {
-    e.preventDefault(); const f = fd(e.target), out = {};
-    for (const k of Object.keys(VTK)) {
-      const p = (x) => (String(x || "").trim() === "" ? null : Number(String(x).trim().replace(",", ".")));
-      let lo = p(f[k + "_lo"]), hi = p(f[k + "_hi"]);
-      if (lo == null && hi == null) continue;
-      if (k.startsWith("glu") && mm) { lo = lo == null ? null : Math.round(lo * MMOL); hi = hi == null ? null : Math.round(hi * MMOL); }
-      if (lo == null || hi == null || !isFinite(lo) || !isFinite(hi) || lo >= hi || lo < VTR[k][0] || hi > VTR[k][1]) { $("#vt-e", sh).textContent = `${VTK[k]}: bitte „von“ kleiner als „bis“ eintragen (${VTR[k][0]}–${VTR[k][1]})`; return; }
-      out[k] = [lo, hi];
-    }
-    save(Object.keys(out).length ? out : null, e.target.querySelector("[type=submit]"));
-  };
 }
 function gluUnitSheet() {
   const { sh, close } = openSheet(`<h2>Einheit für Blutzucker</h2><p class="muted small">Gilt für dieses Gerät. Gespeichert wird immer in mg/dl – ihr könnt jederzeit wechseln.</p>
@@ -2508,7 +2521,7 @@ function pageHome() {
   const forS = live ? (x) => !x.senior_id || set.has(x.senior_id) : () => true;
   return `<div class="home ${live ? "focus" : "ov"}">${calTile(forS, live)}
     ${startList()}
-    ${consentHint() ? `<div class="banner consent" data-consent-hint><span>🤝 Kurz bestätigen: Sind ${esc(joinDe(noConsent().map(shortName)))} einverstanden, dass ihre Daten hier für die Familie gespeichert werden?</span><div class="row"><button class="btn small" data-act="consent">Bestätigen</button><button class="link small" id="consent-later">Später</button></div></div>` : ""}
+    ${consentHint() ? `<div class="banner consent" data-consent-hint><span>🤝 Kurz bestätigen: Sind ${esc(joinDe(noConsent().map(shortName)))} einverstanden, dass ihre Gesundheitsdaten hier für die Familie gespeichert werden?</span><div class="row"><button class="btn small" data-act="consent">Bestätigen</button><button class="link small" id="consent-later">Später</button></div></div>` : ""}
     ${!S.D.seniors.length ? `<div class="card empty">${sico("care", "lg c")}<h3>Für wen sorgt ihr?</h3><p class="muted">Lege die erste Person an, um Aufgaben, Termine und Medikamente zuzuordnen.</p><button class="btn" data-act="add-senior">Person anlegen</button></div>
       <section class="plan-s" id="plan-s" aria-label="Plan: Aufgaben und Termine">${planBody()}</section>`
       : live ? homeFocus(mine) : homeOverview()}
@@ -2887,7 +2900,8 @@ function settingsSheet() {
     ${accList().length > 1 ? `<h3 class="sec">${sico("fam", "xs")} Konto wechseln</h3><div class="card list-card">${accRows(S.uid)}<button class="mrow add" data-sact="acc-add"><span class="ico plus">${ICON.plus}</span><span><b>Konto hinzufügen</b></span></button></div>` : ""}
     <h3 class="sec">${sico("care", "xs")} Personen</h3><div class="card list-card">${S.D.seniors.map((s) => `<a class="mrow" href="#/person/${s.id}">${sAva(s)}<span><b>${esc(s.name)}</b>${s.info ? `<small class="muted ell">${esc(s.info)}</small>` : ""}</span><span class="chev">${ICON.chev}</span></a>`).join("") || '<p class="muted small pad">Noch niemand angelegt.</p>'}
       <button class="mrow add" data-sact="add-senior"><span class="ico plus">${ICON.plus}</span><span><b>Person hinzufügen</b></span></button></div>
-    <h3 class="sec">${sico("fam", "xs")} Mitglieder <span class="muted">${S.D.members.length}</span></h3><div class="card list-card">${ms.map((m) => `<button class="mrow" data-member="${m.user_id}">${ava(m.user_id)}<span><b>${esc(m.display_name)}${m.user_id === S.uid ? " (ich)" : ""}</b><small class="muted">@${esc(m.username)}</small></span>${m.role === "admin" ? '<span class="role admin">Admin</span>' : m.role === "senior" ? `<span class="role senior">Senior${senior(m.senior_id) ? " · " + esc(senior(m.senior_id).name) : ""}</span>` : ""}</button>`).join("")}
+    ${admin && ms.some((m) => m.status === "pending") ? `<h3 class="sec" id="join-h">${sico("fam", "xs")} Offene Anfragen</h3><div class="card list-card" id="join-queue">${ms.filter((m) => m.status === "pending").map((m) => `<div class="mrow join-ask">${ava(m.user_id)}<span><b>${esc(m.display_name)}</b><small class="muted">@${esc(m.username)}</small></span><span class="join-act"><button class="btn small" type="button" data-approve="${m.user_id}">Annehmen</button><button class="btn small ghost" type="button" data-reject="${m.user_id}">Ablehnen</button></span></div>`).join("")}</div>` : ""}
+    <h3 class="sec">${sico("fam", "xs")} Mitglieder <span class="muted">${ms.filter((m) => m.status !== "pending" && m.status !== "rejected").length}</span></h3><div class="card list-card">${ms.filter((m) => m.status !== "pending" && m.status !== "rejected").map((m) => `<button class="mrow" data-member="${m.user_id}">${ava(m.user_id)}<span><b>${esc(m.display_name)}${m.user_id === S.uid ? " (ich)" : ""}</b><small class="muted">@${esc(m.username)}</small></span>${m.role === "admin" ? '<span class="role admin">Admin</span>' : m.role === "senior" ? `<span class="role senior">Senior${senior(m.senior_id) ? " · " + esc(senior(m.senior_id).name) : ""}</span>` : ""}</button>`).join("")}
       <button class="mrow add" data-sact="invite"><span class="ico plus">${ICON.plus}</span><span><b>Mitglied einladen</b><small class="muted">Link oder Code teilen</small></span></button></div>
     <h3 class="sec">${sico("settings", "xs")} Einstellungen</h3><div class="card list-card">
       <button class="mrow" data-sact="aid"><span class="ico ln k-aid">${ICON.aid}</span><span><b>Hilfen &amp; Ansprüche</b><small class="muted">Was die Pflegekasse zahlt – kurz erklärt</small></span><span class="chev">${ICON.chev}</span></button>
@@ -2908,13 +2922,23 @@ function settingsSheet() {
     <p class="muted small center pad">🔒 Nur Mitglieder dieser Familie sehen eure Daten. Tragt nur ein, was für die Pflege nötig ist. Pflegekreis ist kein Medizinprodukt.${DEMO ? `<br><button class="link" data-sact="demo-reset">Demo zurücksetzen</button>` : ""}</p>${LEGAL}
     <div class="btns"><button class="btn ghost" data-close>Schließen</button></div>`, "settings");
   $$("[data-sact]", sh).forEach((b) => (b.onclick = () => { close(); act(b.dataset.sact, b); }));
+  const decide = async (uid, accept) => {
+    const ok = await call("member_decide", { user_id: uid, accept }).catch((e) => { toast(e.message); return null; });
+    if (!ok) return;
+    toast(accept ? "Freigeschaltet" : "Anfrage abgelehnt");
+    close();
+    await reload();
+    settingsSheet();
+  };
+  $$("[data-approve]", sh).forEach((b) => (b.onclick = () => decide(b.dataset.approve, true)));
+  $$("[data-reject]", sh).forEach((b) => (b.onclick = () => decide(b.dataset.reject, false)));
   if ($("#rec-sw", sh)) $("#rec-sw", sh).onchange = (e) => { recSet(e.target.checked); toast(e.target.checked ? "Empfehlungen werden angezeigt" : "Empfehlungen ausgeblendet"); };
   $$("[data-member]", sh).forEach((b) => (b.onclick = () => { close(); memberSheet(b.dataset.member); }));
   $$("[data-acc]", sh).forEach((b) => (b.onclick = () => { if (b.dataset.acc !== S.uid) { close(); accSwitch(b.dataset.acc); } }));
 }
 function inviteSheet() {
   const f = fam(), admin = isAdmin();
-  const { sh, close } = openSheet(`<h2>Familie einladen</h2><p class="muted">Teile den Link oder nenne den Code. Neue Mitglieder sind Mithelfer.</p>
+  const { sh, close } = openSheet(`<h2>Familie einladen</h2><p class="muted">Teile den Link oder nenne den Code. Er gilt einmal. Ein Admin schaltet neue Mitglieder frei.</p>
     <div class="codebox${invExpired(f) ? " expired" : ""}">${esc(f.invite_code)}</div>
     ${invNote(f, admin)}
     ${invExpired(f) ? (admin ? `<div class="btns"><button class="btn" id="inv-new">Neuen Code erzeugen</button></div>` : "")
@@ -2972,7 +2996,11 @@ function privacySheet() {
       ${admin ? `<div class="seg small wrap" role="group" aria-label="Löschfrist">${RETENTION.map(([m, l]) => `<button type="button" data-ret="${m}" class="${m === ret ? "on" : ""}" aria-pressed="${m === ret}">${l}</button>`).join("")}</div>`
         : `<p><b id="ret-ro">${esc(retLabel(ret))}</b></p><p class="muted small">Ändern können nur Admins der Familie.</p>`}
       <p class="muted small">Personen, Medikamenten-Pläne, Kontakte, Termine und Aufgaben bleiben. Gelöscht wird einmal täglich nachts.</p></div>
-    <p class="center small"><a href="datenschutz.html" target="_blank" rel="noopener">Datenschutzerklärung lesen</a></p>`, "privacy");
+    <h3 class="sec">${sico("info", "xs")} Einwilligung</h3>
+    <div class="card" id="consent-revoke-box"><p>Du hast eingewilligt, dass Pflegekreis Gesundheitsdaten (Medikamente, Messwerte, Tagebuch, Termine) speichert, um die Pflege gemeinsam zu organisieren.${S.me.consent_version ? ` Fassung ${esc(S.me.consent_version)}.` : ""}</p>
+      <p>Widerrufst du die Einwilligung, dürfen wir diese Daten nicht weiter für dich verarbeiten. Deshalb wird dein Konto gelöscht. Familien, in denen du allein bist, werden mit allen Gesundheitsdaten gelöscht. In Familien mit weiteren Mitgliedern bleiben deren Einträge für die Familie, werden aber nicht mehr deinem Konto zugeordnet.</p>
+      <button class="btn danger" type="button" id="consent-revoke">Einwilligung widerrufen</button></div>
+    <p class="center"><a href="datenschutz.html" target="_blank" rel="noopener">Datenschutzerklärung lesen</a></p>`, "privacy");
   $("#pd-sw", sh).onchange = async (e) => {
     const on = e.target.checked, prefs = { ...DEF_PREFS, ...(S.D.prefs || {}), push_details: on };
     try { await API.fn("prefs_save", { prefs }); S.D.prefs = prefs; $("#pd-prev", sh).innerHTML = pushPrev(on); $("#pd-cap", sh).textContent = on ? "So sieht eine Benachrichtigung aus (mit Details):" : "So sieht eine Benachrichtigung aus (neutral):"; toast(on ? "Details werden angezeigt" : "Nur neutrale Texte"); }
@@ -2985,6 +3013,7 @@ function privacySheet() {
     setTimeout(() => URL.revokeObjectURL(url), 60000); toast("Export heruntergeladen");
   }).catch(() => {});
   if ($("#exp-pdf", sh)) $("#exp-pdf", sh).onclick = () => { close(); reportSheet(vSid()); };
+  $("#consent-revoke", sh).onclick = () => { close(); deleteAccount(true); };
   $$("[data-ret]", sh).forEach((b) => (b.onclick = async () => {
     const m = Number(b.dataset.ret); if (m === famRet()) return;
     if (m && m < famRet() && !(await confirmSheet(`Löschfrist ${m} Monate?`, `Einträge, die älter als ${m} Monate sind, werden in der nächsten Nacht endgültig gelöscht.`, "Ändern", false))) return;
@@ -3081,7 +3110,7 @@ function sosOffline(snap, sel) {
 // PDF-Bausteine erst bei Bedarf laden (lokal, vom Service Worker auch offline vorgehalten)
 let pdfLib = null;
 const loadScript = (src) => new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(new Error("PDF-Baustein konnte nicht geladen werden – bitte Verbindung prüfen")); document.head.appendChild(s); });
-const needPdf = () => (pdfLib ||= (window.jspdf ? Promise.resolve() : loadScript("vendor/jspdf.umd.min.js")).then(() => (window.PF_PDF ? 0 : loadScript("pdf.js?v=1795980197"))).then(() => window.PF_PDF).catch((e) => { pdfLib = null; throw e; }));
+const needPdf = () => (pdfLib ||= (window.jspdf ? Promise.resolve() : loadScript("vendor/jspdf.umd.min.js")).then(() => (window.PF_PDF ? 0 : loadScript("pdf.js?v=1796062173"))).then(() => window.PF_PDF).catch((e) => { pdfLib = null; throw e; }));
 const fileSafe = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "");
 // Ergebnis: Teilen (iPhone: „In Dateien sichern“, AirDrop, Mail …), Öffnen, Herunterladen
 function pdfOut(box, blob, name) {
@@ -3141,14 +3170,13 @@ function repAdherence(sid, fromDay, doses) {
   return { rows, planned: sum("planned"), given: sum("given"), carer: carerN, missed: sum("missed"), since: start > fromDay ? fmtDate(start) : "", foot: carerN ? foot + " „Pflegedienst“: vom Pflegedienst gegeben, von der Familie eingetragen." : foot };
 }
 function repVitals(sid, fromMs) {
-  const T = vTargets(sid), out = [], cls = (x, r) => (!r || x == null ? "" : x > r[1] ? "hi" : x < r[0] ? "lo" : "in");
+  const out = [];
   const conv = (mg) => (gluMmol() ? mg / MMOL : mg), gd = gluMmol() ? 1 : 0;
   const st = (xs, label, f, dec = 0) => { const a = xs.map(f).filter((v) => v != null && v !== "").map(Number); return a.length ? { label, min: fmtN(Math.min(...a), dec), max: fmtN(Math.max(...a), dec), avg: fmtN(a.reduce((p, q) => p + q, 0) / a.length, dec) } : null; };
-  const rng = (r, d = 0, f = (x) => x) => (r ? `${fmtN(f(r[0]), d)}–${fmtN(f(r[1]), d)}` : "");
   for (const k of VORDER) {
     const xs = vOf(sid, k).filter((v) => new Date(v.measured_at).getTime() >= fromMs).sort((a, b) => a.measured_at.localeCompare(b.measured_at));
     if (!xs.length) continue;
-    const c = xs.map(vClass), dec = VK[k].d || 0, ms = (v) => new Date(v.measured_at).getTime();
+    const dec = VK[k].d || 0, ms = (v) => new Date(v.measured_at).getTime();
     const o = { kind: k, name: VK[k].n, unit: k === "glucose" ? gluU() : k === "spo2" ? "% SpO2" : VK[k].u, n: xs.length, nout: 0, stats: [], series: [], band: null, band2: null, dash: [], target: "" };
     if (k === "bp") {
       o.stats = [st(xs, "oben (systolisch)", (v) => v.v1), st(xs, "unten (diastolisch)", (v) => v.v2), st(xs, "Puls", (v) => v.pulse)].filter(Boolean);
@@ -3158,7 +3186,6 @@ function repVitals(sid, fromMs) {
       o.stats = [st(xs, "alle Messungen", (v) => conv(v.v1), gd), st(pre, "nüchtern / vor dem Essen", (v) => conv(v.v1), gd), st(post, "nach dem Essen / abends", (v) => conv(v.v1), gd)].filter(Boolean);
       o.series = [{ label: "nüchtern / vor dem Essen", color: "#0F6B63", pts: pre.map((v) => [ms(v), conv(v.v1), ""]) }, { label: "nach dem Essen / abends", color: "#6C8FB8", pts: post.map((v) => [ms(v), conv(v.v1), ""]) }].filter((s) => s.pts.length);
     } else {
-      const r = T[k];
       o.stats = [st(xs, VK[k].n, (v) => v.v1, dec), k === "spo2" ? st(xs, "Puls", (v) => v.pulse) : null].filter(Boolean);
       o.series = [{ label: VK[k].n, color: "#0F6B63", pts: xs.map((v) => [ms(v), Number(v.v1), ""]) }];
     }
@@ -3273,7 +3300,6 @@ async function act(a, el) {
     case "settings": return settingsSheet();
     case "plan-for": S.taskSenior = el.dataset.sid || ""; S.taskFilter = "open"; S.planDay = ""; if (!myCare().length) { S.calOpen = true; S.calDay = ""; } location.hash = "#/plan"; return;
     case "new-vital": return vitalForm(null, { senior_id: el.dataset.sid || vSid(), kind: el.dataset.kind || undefined });
-    case "vtargets": return vTargetsForm(el.dataset.sid || vSid());
     case "glu-unit": return gluUnitSheet();
     case "aid": return aidSheet();
     case "journal-add": return entrySheet(el.dataset.sid || (route().page === "person" ? route().id : ""));
@@ -3331,7 +3357,7 @@ function seniorForm(s) {
     </form>`);
   bindConsent(sh);
   $("#sf", sh).onsubmit = async (e) => { e.preventDefault(); const v = fd(e.target); delete v.consent; const r = await busy(e.target.querySelector("[type=submit]"), () => call("senior_save", { id: s.id, ...v, ...(s.id ? {} : consentArgs(fd(e.target))) })).catch(() => null); if (r) { close(); toast("Gespeichert"); await reload(); } };
-  if ($("#sf-del", sh)) $("#sf-del", sh).onclick = async () => { if (await confirmSheet(`${s.name} löschen?`, "Notizen zu dieser Person werden gelöscht, Aufgaben, Termine und Kontakte bleiben ohne Zuordnung erhalten.")) { close(); await busy(null, () => call("senior_delete", { id: s.id })).catch(() => {}); location.hash = "#/"; await reload(); } };
+  if ($("#sf-del", sh)) $("#sf-del", sh).onclick = async () => { if (await confirmSheet(`${s.name} löschen?`, "Termine, Aufgaben, Kontakte, Medikamente, Messwerte und Tagebuch dieser Person werden mitgelöscht.")) { close(); await busy(null, () => call("senior_delete", { id: s.id })).catch(() => {}); location.hash = "#/"; await reload(); } };
 }
 function memberSheet(uid) {
   const m = member(uid); if (!m) return;
@@ -3369,8 +3395,11 @@ function roleSheet(m) {
   };
   bind();
 }
-function deleteAccount() {
-  const { sh, close } = openSheet(`<h2>Konto löschen?</h2><p class="muted">Dein Konto und deine Mitgliedschaften werden gelöscht. Familien, in denen du allein bist, werden komplett gelöscht. Tippe zur Bestätigung deinen Benutzernamen <b>${esc(S.me.username)}</b>:</p>
+function deleteAccount(revoke = false) {
+  const lead = revoke
+    ? "Du widerrufst die Einwilligung in die Verarbeitung von Gesundheitsdaten. Danach wird dein Konto gelöscht. Familien, in denen du allein bist, werden mit allen Gesundheitsdaten gelöscht. In Familien mit weiteren Mitgliedern bleiben deren Einträge, werden aber nicht mehr deinem Konto zugeordnet."
+    : "Dein Konto und deine Mitgliedschaften werden gelöscht. Familien, in denen du allein bist, werden komplett gelöscht.";
+  const { sh, close } = openSheet(`<h2>${revoke ? "Einwilligung widerrufen?" : "Konto löschen?"}</h2><p>${lead} Tippe zur Bestätigung deinen Benutzernamen <b>${esc(S.me.username)}</b>:</p>
     <form id="df" class="form"><input class="inp" name="c" required autocapitalize="none"><div class="btns"><button type="button" class="btn ghost" data-close>Abbrechen</button><button class="btn danger" type="submit">Endgültig löschen</button></div></form>`);
   $("#df", sh).onsubmit = async (e) => { e.preventDefault(); const ok = await busy(e.target.querySelector("[type=submit]"), () => API.fn("delete_account", { confirm: fd(e.target).c })).catch(() => null); if (ok) { close(); await logout(); toast("Konto gelöscht"); } };
 }

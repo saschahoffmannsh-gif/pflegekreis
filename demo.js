@@ -19,15 +19,28 @@ window.PF_DEMO_BACKEND = function (C) {
   const today = () => ymd(new Date());
   const addDays = (s, n) => { const d = new Date(s + "T12:00:00"); d.setDate(d.getDate() + n); return ymd(d); };
   const normCode = (v) => String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-  const exp14 = () => new Date(Date.now() + 14 * 864e5).toISOString();
-  const findInv = (c) => { const f = db.families.find((x) => x.invite_code === normCode(c)); if (!f) fail("Einladungscode unbekannt"); if (f.invite_expires_at && new Date(f.invite_expires_at) < new Date()) fail("Dieser Einladungscode ist abgelaufen – bitte um einen neuen Code bitten."); return f; };
+  const exp7 = () => new Date(Date.now() + 7 * 864e5).toISOString();
+  const memStatus = (m) => m?.status || "approved";
+  const findInv = (c) => {
+    const f = db.families.find((x) => x.invite_code === normCode(c));
+    if (!f) fail("Einladungscode unbekannt");
+    if (f.invite_expires_at && new Date(f.invite_expires_at) < new Date()) fail("Dieser Einladungscode ist abgelaufen – bitte um einen neuen Code bitten.");
+    const max = f.invite_max_uses ?? 1, used = f.invite_use_count ?? 0;
+    if (used >= max) fail("Dieser Einladungscode wurde schon verwendet – bitte um einen neuen Code bitten.");
+    return f;
+  };
   const code = () => Array.from({ length: 10 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 32)]).join("");
   const fail = (m) => { throw new Error(m); };
   const must = (v, max, label) => { const s = String(v ?? "").trim().slice(0, max); if (!s) fail(`${label} fehlt`); return s; };
   const str = (v, max) => { const s = String(v ?? "").trim().slice(0, max); return s || null; };
   const hash = (s) => [...String(s)].reduce((a, c) => ((a * 31 + c.charCodeAt(0)) | 0), 7).toString(36);
   const sess = () => { try { return JSON.parse(localStorage.getItem(SKEY)); } catch { return null; } };
-  const role = (fid, uid) => { const m = db.members.find((x) => x.family_id === fid && x.user_id === uid); if (!m) fail("Kein Zugriff auf diese Familie"); return m.role; };
+  const role = (fid, uid) => {
+    const m = db.members.find((x) => x.family_id === fid && x.user_id === uid);
+    if (!m || memStatus(m) === "rejected") fail("Du bist kein Mitglied dieser Familie");
+    if (memStatus(m) === "pending") fail("Ein Admin muss dich erst freischalten");
+    return m.role;
+  };
   const admin = (fid, uid) => { if (role(fid, uid) !== "admin") fail("Nur Admins dürfen das"); };
   // „Erledigt von“ (wie Edge Function): self (Standard) · carer (Pflegedienst-Kontakt, ohne Konto) · member (anderes Mitglied)
   const DONE0 = { done_by_kind: null, carer_contact_id: null, done_by_user: null };
@@ -93,11 +106,12 @@ window.PF_DEMO_BACKEND = function (C) {
     if (a === "signup") {
       const username = String(b.username || "").trim().toLowerCase();
       if (!/^[a-z0-9_.-]{3,24}$/.test(username)) fail("Benutzername: 3–24 Zeichen, nur a–z, 0–9, _ . -");
-      if (String(b.password || "").length < 8) fail("Passwort braucht mindestens 8 Zeichen");
+      if (String(b.password || "").length < 10) fail("Passwort braucht mindestens 10 Zeichen");
       if (!b.consent) fail("Bitte der Datenschutz-Information zustimmen");
       if (!b.consent_health) fail("Bitte der Verarbeitung von Gesundheitsdaten zustimmen – ohne sie kann Pflegekreis nicht genutzt werden");
+      if (b.age_16 !== true) fail("Bitte bestätige, dass du mindestens 16 Jahre alt bist");
       if (db.users.some((u) => u.username === username)) fail("Benutzername ist schon vergeben – bitte einen anderen wählen");
-      db.users.push({ id: uuid(), username, display_name: String(b.display_name || "").trim().slice(0, 40) || username, pw: hash(b.password), consent_health_at: now() });
+      db.users.push({ id: uuid(), username, display_name: String(b.display_name || "").trim().slice(0, 40) || username, pw: hash(b.password), consent_health_at: now(), consent_version: "2026-11-30", age_confirmed_at: now() });
       save(); return { ok: true };
     }
     const s = sess(); if (!s) fail("Bitte neu anmelden");
@@ -114,7 +128,7 @@ window.PF_DEMO_BACKEND = function (C) {
       if (a === "vital_save" && b.id) fail("Im Senioren-Modus können Messwerte nur neu eingetragen werden");
     }
     if (me.must_change_password && !["set_new_password", "consent_save", "delete_account"].includes(a)) fail("Bitte zuerst ein eigenes Passwort festlegen");
-    const pwOk = (v) => { const p = String(v || ""); if (p.length < 8) fail("Das neue Passwort braucht mindestens 8 Zeichen"); if (p.length > 72) fail("Das neue Passwort darf höchstens 72 Zeichen haben"); return p; };
+    const pwOk = (v) => { const p = String(v || ""); if (p.length < 10) fail("Das neue Passwort braucht mindestens 10 Zeichen"); if (p.length > 72) fail("Das neue Passwort darf höchstens 72 Zeichen haben"); return p; };
     switch (a) {
       case "change_password": {
         if (!b.old_password) fail("Bitte dein bisheriges Passwort eingeben");
@@ -142,16 +156,27 @@ window.PF_DEMO_BACKEND = function (C) {
         save(); return { temp_password: temp, expires_at: t.pw_reset_expires_at, sessions_ended: 0, name: t.display_name };
       }
       case "update_profile": me.display_name = must(b.display_name, 40, "Name"); break;
-      case "create_family": { const f = { id: uuid(), name: must(b.name, 60, "Familienname"), invite_code: code(), invite_expires_at: exp14(), created_by: me.id, created_at: now(), retention_months: 24 }; db.families.push(f); db.members.push({ family_id: f.id, user_id: me.id, role: "admin", joined_at: now() }); save(); return { family: f }; }
+      case "create_family": { const f = { id: uuid(), name: must(b.name, 60, "Familienname"), invite_code: code(), invite_expires_at: exp7(), invite_max_uses: 1, invite_use_count: 0, created_by: me.id, created_at: now(), retention_months: 24 }; db.families.push(f); db.members.push({ family_id: f.id, user_id: me.id, role: "admin", status: "approved", joined_at: now() }); save(); return { family: f }; }
       case "join_family": {
         const f = findInv(b.code);
-        const ex = db.members.some((m) => m.family_id === f.id && m.user_id === me.id);
-        if (!ex) db.members.push({ family_id: f.id, user_id: me.id, role: "helper", joined_at: now() });
-        save(); return { family: { id: f.id, name: f.name }, joined: !ex };
+        const ex = db.members.find((m) => m.family_id === f.id && m.user_id === me.id);
+        if (ex && memStatus(ex) === "approved") { save(); return { family: { id: f.id, name: f.name }, joined: false, status: "approved" }; }
+        if (ex && memStatus(ex) === "pending") { save(); return { family: { id: f.id, name: f.name }, joined: false, status: "pending" }; }
+        f.invite_use_count = (f.invite_use_count ?? 0) + 1;
+        if (ex) Object.assign(ex, { status: "pending", role: "helper", senior_id: null });
+        else db.members.push({ family_id: f.id, user_id: me.id, role: "helper", status: "pending", joined_at: now() });
+        save(); return { family: { id: f.id, name: f.name }, joined: true, status: "pending" };
+      }
+      case "member_decide": {
+        admin(fid, me.id);
+        const row = db.members.find((m) => m.family_id === fid && m.user_id === b.user_id);
+        if (!row || memStatus(row) !== "pending") fail("Keine offene Anfrage");
+        row.status = b.accept === true ? "approved" : "rejected";
+        save(); return { ok: true, status: row.status };
       }
       case "rename_family": admin(fid, me.id); db.families.find((f) => f.id === fid).name = must(b.name, 60, "Familienname"); break;
-      case "new_invite_code": { admin(fid, me.id); const f = db.families.find((x) => x.id === fid); f.invite_code = code(); f.invite_expires_at = exp14(); save(); return { invite_code: f.invite_code, invite_expires_at: f.invite_expires_at }; }
-      case "consent_save": if (!b.consent_health) fail("Bitte zustimmen"); me.consent_health_at = now(); break;
+      case "new_invite_code": { admin(fid, me.id); const f = db.families.find((x) => x.id === fid); f.invite_code = code(); f.invite_expires_at = exp7(); f.invite_use_count = 0; f.invite_max_uses = 1; save(); return { invite_code: f.invite_code, invite_expires_at: f.invite_expires_at }; }
+      case "consent_save": if (!b.consent_health) fail("Bitte zustimmen"); me.consent_health_at = now(); me.consent_version = "2026-11-30"; break;
       case "set_role": {
         admin(fid, me.id); const m = db.members.find((x) => x.family_id === fid && x.user_id === b.user_id); if (!m) fail("Person ist kein Mitglied");
         if (b.role !== "admin" && m.role === "admin" && db.members.filter((x) => x.family_id === fid && x.role === "admin").length <= 1) fail("Es muss mindestens einen Admin geben");
@@ -174,24 +199,33 @@ window.PF_DEMO_BACKEND = function (C) {
         role(fid, me.id); const row = { name: must(b.name, 60, "Name"), info: str(b.info, 1000), color: Math.max(0, Math.min(7, Number(b.color) || 0)) };
         if ("address" in b) row.address = str(b.address, 120);
         if (b.id) { inFam("seniors", b.id, fid); Object.assign(db.seniors.find((x) => x.id === b.id), row); save(); return { id: b.id }; }
-        if (b.consent !== true) fail("Bitte bestätige, dass die Person (bzw. ihre Vollmacht) einverstanden ist");
-        const id = uuid(); db.seniors.push({ id, family_id: fid, created_at: now(), ...row, consent_at: now(), consent_by: me.id, consent_source: ["self", "proxy"].includes(b.consent_source) ? b.consent_source : null }); save(); return { id };
+        if (b.consent !== true) fail("Bitte bestätige das Einverständnis zu den Gesundheitsdaten");
+        const id = uuid(); db.seniors.push({ id, family_id: fid, created_at: now(), ...row, consent_at: now(), consent_by: me.id, consent_source: ["self", "proxy"].includes(b.consent_source) ? b.consent_source : null, consent_version: "2026-11-30" }); save(); return { id };
       }
       case "senior_consent": {
         role(fid, me.id); const ids = (Array.isArray(b.ids) ? b.ids : [b.id]).filter(Boolean); if (!ids.length) fail("Person fehlt");
         ids.forEach((id) => inFam("seniors", id, fid)); let n = 0;
-        for (const x of db.seniors) if (ids.includes(x.id) && x.family_id === fid && !x.consent_at) { Object.assign(x, { consent_at: now(), consent_by: me.id, consent_source: ["self", "proxy"].includes(b.consent_source) ? b.consent_source : null }); n++; }
+        for (const x of db.seniors) if (ids.includes(x.id) && x.family_id === fid && !x.consent_at) { Object.assign(x, { consent_at: now(), consent_by: me.id, consent_source: ["self", "proxy"].includes(b.consent_source) ? b.consent_source : null, consent_version: "2026-11-30" }); n++; }
         save(); return { ok: true, confirmed: n };
       }
       case "senior_delete": {
         admin(fid, me.id); inFam("seniors", b.id, fid);
-        db.seniors = db.seniors.filter((x) => x.id !== b.id);
-        db.notes = db.notes.filter((x) => x.senior_id !== b.id);
+        const taskIds = new Set(db.tasks.filter((t) => t.senior_id === b.id).map((t) => t.id));
+        const apptIds = new Set(db.appts.filter((a) => a.senior_id === b.id).map((a) => a.id));
+        const contactIds = new Set(db.contacts.filter((c) => c.senior_id === b.id).map((c) => c.id));
+        dropMsgs((m) => taskIds.has(m.task_id) || apptIds.has(m.appointment_id));
+        db.tasks = db.tasks.filter((t) => !taskIds.has(t.id));
+        db.appts = db.appts.filter((a) => !apptIds.has(a.id));
+        db.contacts = db.contacts.filter((c) => !contactIds.has(c.id));
+        for (const t of db.tasks) if (apptIds.has(t.appointment_id)) t.appointment_id = null;
+        for (const a of db.appts) if (contactIds.has(a.contact_id)) a.contact_id = null;
+        db.notes = db.notes.filter((x) => x.senior_id !== b.id && !taskIds.has(x.task_id));
         const gone = db.meds.filter((m) => m.senior_id === b.id).map((m) => m.id);
         db.care = db.care.filter((x) => x.senior_id !== b.id); db.vitals = db.vitals.filter((x) => x.senior_id !== b.id); db.handoffs = db.handoffs.filter((x) => x.senior_id !== b.id); db.shifts = db.shifts.filter((x) => x.senior_id !== b.id);
         db.meds = db.meds.filter((m) => m.senior_id !== b.id); db.doses = db.doses.filter((d) => !gone.includes(d.medication_id));
-        for (const t of [...db.tasks, ...db.appts, ...db.contacts]) if (t.senior_id === b.id) t.senior_id = null;
-        break;
+        for (const m of db.members) if (m.senior_id === b.id && m.role === "senior") { m.role = "helper"; m.senior_id = null; }
+        db.seniors = db.seniors.filter((x) => x.id !== b.id);
+        save(); break;
       }
       case "task_save": {
         role(fid, me.id);
@@ -327,13 +361,6 @@ window.PF_DEMO_BACKEND = function (C) {
         const my = role(fid, me.id); const e = db.vitals.find((x) => x.id === b.id && x.family_id === fid); if (!e) fail("Messwert nicht gefunden");
         if (e.created_by !== me.id && my !== "admin") fail("Nur eigene Messwerte löschen"); db.vitals = db.vitals.filter((x) => x.id !== b.id); break;
       }
-      case "vital_targets_save": {
-        role(fid, me.id); inFam("seniors", b.senior_id, fid);
-        const K = { bp_sys: [60, 250], bp_dia: [30, 150], pulse: [25, 230], glu_pre: [20, 600], glu_post: [20, 600], weight: [20, 300], temp: [33, 43], spo2: [50, 100] }, out = {};
-        for (const [k, [lo, hi]] of Object.entries(K)) { const v = b.targets?.[k]; if (v == null) continue; const a = Number(String(v[0]).replace(",", ".")), c = Number(String(v[1]).replace(",", "."));
-          if (!isFinite(a) || !isFinite(c) || a < lo || c > hi || a >= c) fail("Zielbereich: „von“ muss kleiner als „bis“ sein"); out[k] = [a, c]; }
-        db.seniors.find((x) => x.id === b.senior_id).vital_targets = Object.keys(out).length ? out : null; save(); return { ok: true };
-      }
       case "care_add": {
         role(fid, me.id); inFam("seniors", b.senior_id, fid);
         const k = CARE[b.kind]; if (!k || b.kind === "help") fail("Unbekannte Kategorie");
@@ -460,39 +487,56 @@ window.PF_DEMO_BACKEND = function (C) {
     rawSession() { return localStorage.getItem(SKEY); },
     useRawSession(raw) { if (raw) localStorage.setItem(SKEY, raw); else localStorage.removeItem(SKEY); },
     async fn(a, body = {}) { return delay(clone(action(a, body))); },
-    async me(uid) { const u = db.users.find((x) => x.id === uid); return u ? { id: u.id, username: u.username, display_name: u.display_name, consent_health_at: u.consent_health_at, must_change_password: !!u.must_change_password } : null; },
-    async families(uid) { return db.members.filter((m) => m.user_id === uid).map((m) => ({ ...db.families.find((f) => f.id === m.family_id), role: m.role, senior_id: m.senior_id || null })).filter((f) => f.id); },
+    async me(uid) { const u = db.users.find((x) => x.id === uid); return u ? { id: u.id, username: u.username, display_name: u.display_name, consent_health_at: u.consent_health_at, consent_version: u.consent_version || null, must_change_password: !!u.must_change_password } : null; },
+    async families(uid) {
+      return db.members.filter((m) => m.user_id === uid && memStatus(m) !== "rejected").map((m) => {
+        const fam = db.families.find((f) => f.id === m.family_id); if (!fam) return null;
+        const st = memStatus(m), open = st === "approved" && m.role !== "senior";
+        return { id: fam.id, name: fam.name, created_at: fam.created_at, retention_months: fam.retention_months, role: m.role, senior_id: m.senior_id || null, status: st, invite_code: open ? fam.invite_code : undefined, invite_expires_at: open ? fam.invite_expires_at : undefined };
+      }).filter(Boolean);
+    },
     async load(fid, uid) {
-      if (!db.members.some((m) => m.family_id === fid && m.user_id === uid)) throw new Error("Kein Zugriff");
+      const mem = db.members.find((m) => m.family_id === fid && m.user_id === uid);
+      if (!mem || memStatus(mem) !== "approved") throw new Error(mem && memStatus(mem) === "pending" ? "Ein Admin muss dich erst freischalten" : "Kein Zugriff");
       medCheck(fid); staleHandoffs(fid); save(false); // still speichern: sonst löst jedes Laden ein neues Laden aus (Endlosschleife)
       const since = new Date(Date.now() - 30 * 864e5).toISOString(), f = (k) => db[k].filter((x) => x.family_id === fid);
+      const sid = mem.role === "senior" ? mem.senior_id : null;
+      const own = (rows, key = "senior_id") => sid ? rows.filter((x) => x[key] === sid) : rows;
+      const meds = own(f("meds")), medIds = new Set(meds.map((m) => m.id));
       return clone({
-        members: f("members").map((m) => { const u = db.users.find((x) => x.id === m.user_id) || {}; return { ...m, display_name: u.display_name || "?", username: u.username || "" }; }),
-        seniors: f("seniors"),
-        tasks: f("tasks").filter((t) => t.status !== "done" || t.completed_at >= since),
-        appts: f("appts").sort((a, b) => a.starts_at.localeCompare(b.starts_at)),
-        contacts: f("contacts").sort((a, b) => a.name.localeCompare(b.name, "de")),
-        vitals: f("vitals").filter((v) => v.measured_at >= new Date(Date.now() - 92 * 864e5).toISOString()).sort((a, b) => b.measured_at.localeCompare(a.measured_at)),
-        messages: f("messages").filter((m) => !m.sys_kind).sort((a, b) => a.created_at.localeCompare(b.created_at)),
-        notes: f("notes").filter((n) => n.senior_id).sort((a, b) => a.created_at.localeCompare(b.created_at)),
+        members: f("members").filter((m) => !sid || memStatus(m) === "approved").map((m) => { const u = db.users.find((x) => x.id === m.user_id) || {}; return { ...m, status: memStatus(m), display_name: u.display_name || "?", username: u.username || "" }; }),
+        seniors: own(f("seniors"), "id"),
+        tasks: own(f("tasks")).filter((t) => t.status !== "done" || t.completed_at >= since),
+        appts: own(f("appts")).sort((a, b) => a.starts_at.localeCompare(b.starts_at)),
+        contacts: (sid ? f("contacts").filter((c) => !c.senior_id || c.senior_id === sid) : f("contacts")).sort((a, b) => a.name.localeCompare(b.name, "de")),
+        vitals: own(f("vitals")).filter((v) => v.measured_at >= new Date(Date.now() - 92 * 864e5).toISOString()).sort((a, b) => b.measured_at.localeCompare(a.measured_at)),
+        messages: sid ? [] : f("messages").filter((m) => !m.sys_kind).sort((a, b) => a.created_at.localeCompare(b.created_at)),
+        notes: own(f("notes")).filter((n) => n.senior_id).sort((a, b) => a.created_at.localeCompare(b.created_at)),
         prefs: db.prefs.find((p) => p.user_id === uid) || null,
-        meds: f("meds"), doses: f("doses").filter((d) => d.day >= addDays(today(), -7)),
-        care: f("care").filter((c) => c.created_at >= new Date(Date.now() - 8 * 864e5).toISOString()).sort((a, b) => b.created_at.localeCompare(a.created_at)),
-        handoffs: f("handoffs").sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 100),
-        shifts: f("shifts"),
+        meds, doses: f("doses").filter((d) => d.day >= addDays(today(), -7) && (!sid || medIds.has(d.medication_id))),
+        care: own(f("care")).filter((c) => c.created_at >= new Date(Date.now() - 8 * 864e5).toISOString()).sort((a, b) => b.created_at.localeCompare(a.created_at)),
+        handoffs: own(f("handoffs")).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 100),
+        shifts: own(f("shifts")),
       });
     },
     async journal(fid, day) {
-      if (!db.members.some((m) => m.family_id === fid && m.user_id === sess()?.uid)) throw new Error("Kein Zugriff");
+      const mem = db.members.find((m) => m.family_id === fid && m.user_id === sess()?.uid);
+      if (!mem || memStatus(mem) !== "approved") throw new Error("Kein Zugriff");
+      const sid = mem.role === "senior" ? mem.senior_id : null;
+      const medIds = new Set(db.meds.filter((m) => m.family_id === fid && (!sid || m.senior_id === sid)).map((m) => m.id));
+      const own = (rows) => sid ? rows.filter((x) => x.senior_id === sid) : rows;
       const A = new Date(day + "T00:00:00").toISOString(), Bs = new Date(addDays(day, 1) + "T00:00:00").toISOString(), f = (k) => db[k].filter((x) => x.family_id === fid), inR = (t) => t && t >= A && t < Bs;
-      return delay(clone({ care: f("care").filter((c) => inR(c.created_at)), doses: f("doses").filter((d) => d.day === day || inR(d.given_at)),
-        handoffs: f("handoffs").filter((h) => h.created_at < Bs && (!h.ended_at || h.ended_at >= A)), tasks: f("tasks").filter((t) => t.status === "done" && inR(t.completed_at)), appts: f("appts").filter((a) => inR(a.starts_at)), vitals: f("vitals").filter((v) => inR(v.measured_at)) }));
+      return delay(clone({ care: own(f("care")).filter((c) => inR(c.created_at)), doses: f("doses").filter((d) => (d.day === day || inR(d.given_at)) && (!sid || medIds.has(d.medication_id))),
+        handoffs: own(f("handoffs")).filter((h) => h.created_at < Bs && (!h.ended_at || h.ended_at >= A)), tasks: own(f("tasks")).filter((t) => t.status === "done" && inR(t.completed_at)), appts: own(f("appts")).filter((a) => inR(a.starts_at)), vitals: own(f("vitals")).filter((v) => inR(v.measured_at)) }));
     },
     // Arzt-Bericht: Einnahmen und Befinden für einen längeren Zeitraum (nur lesen)
     async report(fid, fromIso, fromDay) {
-      if (!db.members.some((m) => m.family_id === fid && m.user_id === sess()?.uid)) throw new Error("Kein Zugriff");
+      const mem = db.members.find((m) => m.family_id === fid && m.user_id === sess()?.uid);
+      if (!mem || memStatus(mem) !== "approved") throw new Error("Kein Zugriff");
+      const sid = mem.role === "senior" ? mem.senior_id : null;
+      const medIds = new Set(db.meds.filter((m) => m.family_id === fid && (!sid || m.senior_id === sid)).map((m) => m.id));
       const f = (k) => db[k].filter((x) => x.family_id === fid);
-      return delay(clone({ doses: f("doses").filter((d) => d.day >= fromDay), care: f("care").filter((c) => c.created_at >= fromIso).sort((a, b) => b.created_at.localeCompare(a.created_at)) }));
+      return delay(clone({ doses: f("doses").filter((d) => d.day >= fromDay && (!sid || medIds.has(d.medication_id))), care: f("care").filter((c) => c.created_at >= fromIso && (!sid || c.senior_id === sid)).sort((a, b) => b.created_at.localeCompare(a.created_at)) }));
     },
     realtime(fid, cb) { const f = () => cb(); listeners.add(f); return () => listeners.delete(f); },
     async photoUrls(fid, paths) { return (await B.fn("media_urls", { family_id: fid, paths })).urls; },
@@ -501,7 +545,7 @@ window.PF_DEMO_BACKEND = function (C) {
     // Beispielfamilie zum Ausprobieren (Anmeldung: sascha / demo1234)
     async seedDemo() {
       B.reset();
-      const pw = hash("demo1234"), U = (username, display_name) => { const u = { id: uuid(), username, display_name, pw }; db.users.push(u); return u.id; };
+      const pw = hash("demo1234"), U = (username, display_name) => { const u = { id: uuid(), username, display_name, pw, consent_health_at: new Date().toISOString(), consent_version: "2026-11-30" }; db.users.push(u); return u.id; };
       const sa = U("sascha", "Sascha"), ka = U("katharina", "Katharina"), jo = U("jonas", "Jonas");
       const fid = uuid(), ago = (h) => new Date(Date.now() - h * 3600e3).toISOString();
       db.families.push({ id: fid, name: "Familie Hammel", invite_code: "HAM7QX4KPZ", invite_expires_at: new Date(Date.now() + 14 * 864e5).toISOString(), created_by: sa, created_at: ago(24 * 20), retention_months: 24 });
@@ -519,7 +563,7 @@ window.PF_DEMO_BACKEND = function (C) {
         allergies: null, mobility: "Geht am Stock, Treppe mit Hilfe", likes: "Kreuzworträtsel, Kaffee mit Milch", dislikes: null, profile_updated_by: sa, profile_updated_at: ago(150),
         birthdate: "1947-05-20", blood_type: null, diagnoses: "Beginnende Demenz", directive: null, doctor_questions: null });
       // Demo: Einverständnis bereits bestätigt (Oma/Opa selbst, Gerda über Vollmacht) – der Nachfrage-Hinweis erscheint nur bei unbestätigten Personen
-      db.seniors.filter((x) => x.family_id === fid).forEach((x) => Object.assign(x, { consent_at: x.created_at, consent_by: sa, consent_source: x.id === ge ? "proxy" : "self" }));
+      db.seniors.filter((x) => x.family_id === fid).forEach((x) => Object.assign(x, { consent_at: x.created_at, consent_by: sa, consent_source: x.id === ge ? "proxy" : "self", consent_version: "2026-11-30" }));
       const t0 = today(), at = (d, h, m = 0) => { const x = new Date(addDays(t0, d) + "T12:00:00"); x.setHours(h, m, 0, 0); return x.toISOString(); };
       const a1 = uuid(), a2 = uuid(), a3 = uuid();
       const K = (o) => { const c = { id: uuid(), family_id: fid, org: null, address: null, phone: null, email: null, note: null, senior_id: null, created_by: sa, created_at: ago(200), updated_at: ago(200), ...o }; db.contacts.push(c); return c.id; };
