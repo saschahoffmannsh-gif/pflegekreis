@@ -2,12 +2,14 @@
 window.PF_DEMO_BACKEND = function (C) {
   "use strict";
   const KEY = "pf-demo-db", SKEY = "pf-demo-session";
-  const blank = () => ({ users: [], families: [], members: [], seniors: [], tasks: [], appts: [], contacts: [], vitals: [], messages: [], notes: [], meds: [], doses: [], care: [], handoffs: [], shifts: [], prefs: [], photos: {} });
+  const blank = () => ({ users: [], families: [], members: [], seniors: [], tasks: [], appts: [], contacts: [], vitals: [], messages: [], notes: [], meds: [], doses: [], care: [], handoffs: [], shifts: [], prefs: [], photos: {}, plans: [], planDone: [] });
   let db; try { db = JSON.parse(localStorage.getItem(KEY)) || blank(); } catch { db = blank(); }
   if (!db.messages || !db.meds || !db.care) { db = blank(); localStorage.removeItem(KEY); } // alte Demo-Daten (v1 mit Updates) verwerfen
   if (!db.contacts) db.contacts = []; // Demo-Daten von vor den Kontakten weiterverwenden
   if (!db.vitals) db.vitals = []; // … und von vor den Messwerten
   if (!db.shifts) db.shifts = []; // … und von vor dem Pflegedienst-Einsatzplan
+  if (!db.plans) db.plans = [];
+  if (!db.planDone) db.planDone = [];
   const listeners = new Set();
   const bc = "BroadcastChannel" in window ? new BroadcastChannel("pf-demo") : null;
   if (bc) bc.onmessage = () => { try { db = JSON.parse(localStorage.getItem(KEY)) || blank(); } catch {} listeners.forEach((f) => f()); };
@@ -75,7 +77,7 @@ window.PF_DEMO_BACKEND = function (C) {
       d.missed_notified_at = new Date(Math.min(t, dl + 60000)).toISOString();
     }
   };
-  const CARE = { med: ["💊", "Medikament gegeben"], ate_well: ["🍽️", "Hat gut gegessen"], ate_little: ["🥄", "Wenig gegessen"], slept_well: ["😴", "Gut geschlafen"], slept_bad: ["🌙", "Schlecht geschlafen"], mood_good: ["😊", "Gute Laune"], mood_ok: ["😐", "Geht so"], mood_bad: ["☹️", "Fühlt sich nicht gut", 1], help: ["🔔", "Hat um Hilfe gebeten", 1], restless: ["😟", "War unruhig", 1], pain: ["🤕", "Hat Schmerzen", 1], special: ["⚠️", "Besonderheit heute", 1] };
+  const CARE = { med: ["💊", "Medikament gegeben"], ate_well: ["🍽️", "Hat gut gegessen"], ate_little: ["🥄", "Wenig gegessen"], slept_well: ["😴", "Gut geschlafen"], slept_bad: ["🌙", "Schlecht geschlafen"], mood_good: ["😊", "Gute Laune"], mood_ok: ["😐", "Geht so"], mood_bad: ["☹️", "Fühlt sich nicht gut", 1], help: ["🔔", "Hat um Hilfe gebeten", 1], restless: ["😟", "War unruhig", 1], pain: ["🤕", "Hat Schmerzen", 1], special: ["⚠️", "Besonderheit heute", 1], visit: ["☕", "Besuch"], errand: ["✅", "Erledigt"] };
   // Übernahmen enden um Mitternacht (Ortszeit): offene Einträge von früheren Tagen schließen (Ende = Mitternacht nach Beginn)
   const staleHandoffs = (fid) => {
     const t = today();
@@ -108,10 +110,9 @@ window.PF_DEMO_BACKEND = function (C) {
       if (!/^[a-z0-9_.-]{3,24}$/.test(username)) fail("Benutzername: 3–24 Zeichen, nur a–z, 0–9, _ . -");
       if (String(b.password || "").length < 10) fail("Passwort braucht mindestens 10 Zeichen");
       if (!b.consent) fail("Bitte der Datenschutz-Information zustimmen");
-      if (!b.consent_health) fail("Bitte der Verarbeitung von Gesundheitsdaten zustimmen – ohne sie kann Pflegekreis nicht genutzt werden");
       if (b.age_16 !== true) fail("Bitte bestätige, dass du mindestens 16 Jahre alt bist");
       if (db.users.some((u) => u.username === username)) fail("Benutzername ist schon vergeben – bitte einen anderen wählen");
-      db.users.push({ id: uuid(), username, display_name: String(b.display_name || "").trim().slice(0, 40) || username, pw: hash(b.password), consent_health_at: now(), consent_version: "2026-11-30", age_confirmed_at: now() });
+      db.users.push({ id: uuid(), username, display_name: String(b.display_name || "").trim().slice(0, 40) || username, pw: hash(b.password), consent_health_at: now(), consent_version: "2026-12-01", age_confirmed_at: now() });
       save(); return { ok: true };
     }
     const s = sess(); if (!s) fail("Bitte neu anmelden");
@@ -120,12 +121,10 @@ window.PF_DEMO_BACKEND = function (C) {
     // Senioren-Modus wie in der Edge Function: nur wenige Aktionen, nur für die eigene Person
     const sm = fid && db.members.find((x) => x.family_id === fid && x.user_id === me.id);
     if (sm?.role === "senior") {
-      if (!["dose_give", "dose_undo", "vital_save", "vital_delete", "care_add", "care_delete", "help_request", "prefs_save", "subscribe", "unsubscribe", "push_status", "test_push", "change_password", "consent_save", "update_profile", "delete_account"].includes(a)) fail("Im Senioren-Modus nicht möglich");
+      if (!["plan_note_done", "plan_note_undo", "care_add", "care_delete", "help_request", "prefs_save", "subscribe", "unsubscribe", "push_status", "test_push", "change_password", "consent_save", "update_profile", "delete_account"].includes(a)) fail("Im Senioren-Modus nicht möglich");
       const own = sm.senior_id;
-      if (a === "dose_give" && db.meds.find((m) => m.id === b.medication_id)?.senior_id !== own) fail("Nur deine eigenen Medikamente");
-      if (a === "dose_undo") { const d = db.doses.find((x) => x.id === b.id); if (d && db.meds.find((m) => m.id === d.medication_id)?.senior_id !== own) fail("Nur deine eigenen Medikamente"); }
-      if (["vital_save", "care_add", "help_request"].includes(a) && b.senior_id !== own) fail("Nur für dich selbst eintragen");
-      if (a === "vital_save" && b.id) fail("Im Senioren-Modus können Messwerte nur neu eingetragen werden");
+      if (a === "plan_note_done" || a === "plan_note_undo") { const n = db.plans.find((x) => x.id === b.note_id); if (n && n.senior_id !== own) fail("Nur deine eigenen Notizen"); }
+      if (["care_add", "help_request"].includes(a) && b.senior_id !== own) fail("Nur für dich selbst eintragen");
     }
     if (me.must_change_password && !["set_new_password", "consent_save", "delete_account"].includes(a)) fail("Bitte zuerst ein eigenes Passwort festlegen");
     const pwOk = (v) => { const p = String(v || ""); if (p.length < 10) fail("Das neue Passwort braucht mindestens 10 Zeichen"); if (p.length > 72) fail("Das neue Passwort darf höchstens 72 Zeichen haben"); return p; };
@@ -176,7 +175,7 @@ window.PF_DEMO_BACKEND = function (C) {
       }
       case "rename_family": admin(fid, me.id); db.families.find((f) => f.id === fid).name = must(b.name, 60, "Familienname"); break;
       case "new_invite_code": { admin(fid, me.id); const f = db.families.find((x) => x.id === fid); f.invite_code = code(); f.invite_expires_at = exp7(); f.invite_use_count = 0; f.invite_max_uses = 1; save(); return { invite_code: f.invite_code, invite_expires_at: f.invite_expires_at }; }
-      case "consent_save": if (!b.consent_health) fail("Bitte zustimmen"); me.consent_health_at = now(); me.consent_version = "2026-11-30"; break;
+      case "consent_save": me.consent_health_at = now(); me.consent_version = "2026-12-01"; break;
       case "set_role": {
         admin(fid, me.id); const m = db.members.find((x) => x.family_id === fid && x.user_id === b.user_id); if (!m) fail("Person ist kein Mitglied");
         if (b.role !== "admin" && m.role === "admin" && db.members.filter((x) => x.family_id === fid && x.role === "admin").length <= 1) fail("Es muss mindestens einen Admin geben");
@@ -199,13 +198,13 @@ window.PF_DEMO_BACKEND = function (C) {
         role(fid, me.id); const row = { name: must(b.name, 60, "Name"), info: str(b.info, 1000), color: Math.max(0, Math.min(7, Number(b.color) || 0)) };
         if ("address" in b) row.address = str(b.address, 120);
         if (b.id) { inFam("seniors", b.id, fid); Object.assign(db.seniors.find((x) => x.id === b.id), row); save(); return { id: b.id }; }
-        if (b.consent !== true) fail("Bitte bestätige das Einverständnis zu den Gesundheitsdaten");
-        const id = uuid(); db.seniors.push({ id, family_id: fid, created_at: now(), ...row, consent_at: now(), consent_by: me.id, consent_source: ["self", "proxy"].includes(b.consent_source) ? b.consent_source : null, consent_version: "2026-11-30" }); save(); return { id };
+        if (b.consent !== true) fail("Bitte bestätige das Einverständnis");
+        const id = uuid(); db.seniors.push({ id, family_id: fid, created_at: now(), ...row, consent_at: now(), consent_by: me.id, consent_source: ["self", "proxy"].includes(b.consent_source) ? b.consent_source : null, consent_version: "2026-12-01" }); save(); return { id };
       }
       case "senior_consent": {
         role(fid, me.id); const ids = (Array.isArray(b.ids) ? b.ids : [b.id]).filter(Boolean); if (!ids.length) fail("Person fehlt");
         ids.forEach((id) => inFam("seniors", id, fid)); let n = 0;
-        for (const x of db.seniors) if (ids.includes(x.id) && x.family_id === fid && !x.consent_at) { Object.assign(x, { consent_at: now(), consent_by: me.id, consent_source: ["self", "proxy"].includes(b.consent_source) ? b.consent_source : null, consent_version: "2026-11-30" }); n++; }
+        for (const x of db.seniors) if (ids.includes(x.id) && x.family_id === fid && !x.consent_at) { Object.assign(x, { consent_at: now(), consent_by: me.id, consent_source: ["self", "proxy"].includes(b.consent_source) ? b.consent_source : null, consent_version: "2026-12-01" }); n++; }
         save(); return { ok: true, confirmed: n };
       }
       case "senior_delete": {
@@ -220,6 +219,9 @@ window.PF_DEMO_BACKEND = function (C) {
         for (const t of db.tasks) if (apptIds.has(t.appointment_id)) t.appointment_id = null;
         for (const a of db.appts) if (contactIds.has(a.contact_id)) a.contact_id = null;
         db.notes = db.notes.filter((x) => x.senior_id !== b.id && !taskIds.has(x.task_id));
+        const goneNotes = (db.plans || []).filter((m) => m.senior_id === b.id).map((m) => m.id);
+        db.plans = (db.plans || []).filter((m) => m.senior_id !== b.id);
+        db.planDone = (db.planDone || []).filter((d) => !goneNotes.includes(d.note_id));
         const gone = db.meds.filter((m) => m.senior_id === b.id).map((m) => m.id);
         db.care = db.care.filter((x) => x.senior_id !== b.id); db.vitals = db.vitals.filter((x) => x.senior_id !== b.id); db.handoffs = db.handoffs.filter((x) => x.senior_id !== b.id); db.shifts = db.shifts.filter((x) => x.senior_id !== b.id);
         db.meds = db.meds.filter((m) => m.senior_id !== b.id); db.doses = db.doses.filter((d) => !gone.includes(d.medication_id));
@@ -272,7 +274,7 @@ window.PF_DEMO_BACKEND = function (C) {
       case "msg_post": role(fid, me.id); fail("Der Chat ist nicht mehr verfügbar"); break; // Chat ausgeblendet, alte Nachrichten bleiben
       case "contact_save": {
         role(fid, me.id);
-        const cat = ["arzt", "facharzt", "apotheke", "pflegedienst", "familie", "sonstiges"].includes(b.category) ? b.category : "sonstiges";
+        const cat = str(b.category, 40) || "Sonstiges";
         const phone = str(b.phone, 40), email = str(b.email, 120);
         if (phone && !/^[0-9+()\/.\s-]{3,40}$/.test(phone)) fail("Telefonnummer: nur Ziffern, Leerzeichen und + ( ) / - .");
         if (email && !/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(email)) fail("E-Mail-Adresse sieht nicht gültig aus");
@@ -297,16 +299,40 @@ window.PF_DEMO_BACKEND = function (C) {
         const my = role(fid, me.id), n = db.notes.find((x) => x.id === b.id && x.family_id === fid); if (!n) fail("Notiz nicht gefunden");
         if (n.author_id !== me.id && my !== "admin") fail("Nur eigene Notizen löschen"); db.notes = db.notes.filter((x) => x.id !== b.id); break;
       }
-      case "med_save": {
+      case "plan_note_save": {
         role(fid, me.id);
-        const times = [...new Set((b.times || []).filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t)))].sort().slice(0, 8);
-        if (!times.length) fail("Mindestens eine Uhrzeit angeben");
-        const row = { family_id: fid, senior_id: inFam("seniors", b.senior_id, fid) || fail("Für wen ist das Medikament?"), name: str(b.name, 80) || fail("Name des Medikaments fehlt"), dosage: str(b.dosage, 80), times, notes: str(b.notes, 500), updated_at: now() };
-        if (b.id) { Object.assign(db.meds.find((m) => m.id === b.id && m.family_id === fid) || fail("Nicht gefunden"), row); save(); return { id: b.id }; }
-        const m = { id: uuid(), active: true, created_by: me.id, created_at: now(), ...row }; db.meds.push(m); save(); return { id: m.id };
+        const rec = ["once", "daily", "weekdays", "weekly", "monthly"].includes(b.recurrence) ? b.recurrence : "once";
+        const times = [...new Set((b.times || []).map((t) => String(t).slice(0, 5)).filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t)))].slice(0, 8).sort();
+        const weekdays = [...new Set((b.weekdays || []).map(Number).filter((n) => n >= 0 && n <= 6))];
+        if (rec === "weekdays" && !weekdays.length) fail("Bitte mindestens einen Wochentag wählen");
+        const vis = b.visibility === "selected" ? "selected" : "family";
+        const members = vis === "selected" ? (b.member_ids || []).filter(Boolean) : [];
+        if (vis === "selected" && !members.length) fail("Bitte mindestens eine Person auswählen");
+        const row = { title: must(b.title, 120, "Titel"), body: str(b.body, 2000), category: str(b.category, 40), color: Math.max(0, Math.min(5, Number(b.color) || 0)), senior_id: inFam("seniors", b.senior_id || null, fid), recurrence: rec, weekdays, times, start_date: /^\d{4}-\d{2}-\d{2}$/.test(b.start_date || "") ? b.start_date : today(), end_date: /^\d{4}-\d{2}-\d{2}$/.test(b.end_date || "") ? b.end_date : null, visibility: vis, members, paused: b.paused === true, remind: b.remind === true, updated_at: now() };
+        if (row.end_date && row.end_date < row.start_date) fail("Das Enddatum liegt vor dem Start");
+        if (b.id) { const n = db.plans.find((x) => x.id === b.id && x.family_id === fid); if (!n) fail("Notiz nicht gefunden"); Object.assign(n, row); save(); return { id: b.id }; }
+        const id = uuid(); db.plans.push({ id, family_id: fid, created_by: me.id, created_at: now(), ...row }); save(); return { id };
       }
-      case "med_delete": role(fid, me.id); inFam("meds", b.id, fid); db.meds = db.meds.filter((m) => m.id !== b.id); db.doses = db.doses.filter((d) => d.medication_id !== b.id); break;
-      case "dose_give": {
+      case "plan_note_delete": { role(fid, me.id); db.plans = db.plans.filter((x) => !(x.id === b.id && x.family_id === fid)); db.planDone = db.planDone.filter((x) => x.note_id !== b.id); save(); return { ok: true }; }
+      case "plan_note_done": {
+        role(fid, me.id); const n = db.plans.find((x) => x.id === b.note_id && x.family_id === fid); if (!n) fail("Notiz fehlt");
+        const day = b.day || today(), slot = b.slot || "";
+        const row = db.planDone.find((x) => x.note_id === n.id && x.day === day && (x.slot || "") === slot);
+        if (row) Object.assign(row, { done_by: me.id, done_at: now() }); else db.planDone.push({ note_id: n.id, family_id: fid, day, slot, done_by: me.id, done_at: now(), reminded_at: null });
+        save(); return { ok: true };
+      }
+      case "plan_note_undo": {
+        role(fid, me.id); const row = db.planDone.find((x) => x.note_id === b.note_id && x.day === (b.day || today()) && (x.slot || "") === (b.slot || ""));
+        if (row) { row.done_by = null; row.done_at = null; } save(); return { ok: true };
+      }
+      case "med_save":
+      case "med_delete":
+      case "dose_give":
+      case "dose_undo":
+      case "vital_save":
+      case "vital_delete":
+        fail("Das gibt es nicht mehr. Lege stattdessen eine Notiz an.");
+      case "dose_give_removed": {
         role(fid, me.id);
         const med = db.meds.find((m) => m.id === b.medication_id && m.family_id === fid) || fail("Medikament nicht gefunden");
         if (![today(), addDays(today(), -1)].includes(b.day) || !med.times.includes(b.slot)) fail("Ungültige Einnahme");
@@ -339,7 +365,7 @@ window.PF_DEMO_BACKEND = function (C) {
         if (Object.keys(up).some((k) => k !== "doctor_questions")) Object.assign(up, { profile_updated_by: me.id, profile_updated_at: now() });
         Object.assign(db.seniors.find((x) => x.id === b.id), up); break;
       }
-      case "vital_save": {
+      case "vital_save_removed": {
         const my = role(fid, me.id); inFam("seniors", b.senior_id, fid); if (!b.senior_id) fail("Für wen wurde gemessen?");
         const R = { bp: [50, 260], glucose: [10, 700], weight: [20, 300], temp: [33, 43], spo2: [50, 100] }, NM = { bp: "Oberer Wert (systolisch)", glucose: "Blutzucker", weight: "Gewicht", temp: "Temperatur", spo2: "Sauerstoff" };
         if (!R[b.kind]) fail("Unbekannte Messart");
@@ -448,7 +474,7 @@ window.PF_DEMO_BACKEND = function (C) {
           members: f("members").map((m) => { const u = db.users.find((x) => x.id === m.user_id) || {}; return { ...m, username: u.username, display_name: u.display_name }; }),
           my_profile: { id: me.id, username: me.username, display_name: me.display_name, consent_health_at: me.consent_health_at },
           my_notification_settings: clone(db.prefs.find((p) => p.user_id === me.id) || null),
-          seniors: f("seniors"), medications: f("meds"), med_doses: f("doses"), vitals: f("vitals"), care_entries: f("care"), appointments: f("appts"), tasks: f("tasks"),
+          seniors: f("seniors"), plan_notes: f("plans"), plan_note_done: f("planDone"), care_entries: f("care"), appointments: f("appts"), tasks: f("tasks"),
           contacts: f("contacts"), notes: f("notes"), handoffs: f("handoffs"), carer_shifts: f("shifts"), chat_messages: f("messages"), files: [] } };
       }
       case "retention_save": {
@@ -513,7 +539,9 @@ window.PF_DEMO_BACKEND = function (C) {
         messages: sid ? [] : f("messages").filter((m) => !m.sys_kind).sort((a, b) => a.created_at.localeCompare(b.created_at)),
         notes: own(f("notes")).filter((n) => n.senior_id).sort((a, b) => a.created_at.localeCompare(b.created_at)),
         prefs: db.prefs.find((p) => p.user_id === uid) || null,
-        meds, doses: f("doses").filter((d) => d.day >= addDays(today(), -7) && (!sid || medIds.has(d.medication_id))),
+        meds: [], doses: [],
+        plans: (db.plans || []).filter((n) => n.family_id === fid && (!sid || !n.senior_id || n.senior_id === sid) && (n.visibility !== "selected" || mem.role === "admin" || n.created_by === uid || (n.members || []).includes(uid))),
+        planDone: (db.planDone || []).filter((d) => d.family_id === fid && d.day >= addDays(today(), -7)),
         care: own(f("care")).filter((c) => c.created_at >= new Date(Date.now() - 8 * 864e5).toISOString()).sort((a, b) => b.created_at.localeCompare(a.created_at)),
         handoffs: own(f("handoffs")).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 100),
         shifts: own(f("shifts")),
@@ -545,13 +573,13 @@ window.PF_DEMO_BACKEND = function (C) {
     // Beispielfamilie zum Ausprobieren (Anmeldung: sascha / demo1234)
     async seedDemo() {
       B.reset();
-      const pw = hash("demo1234"), U = (username, display_name) => { const u = { id: uuid(), username, display_name, pw, consent_health_at: new Date().toISOString(), consent_version: "2026-11-30" }; db.users.push(u); return u.id; };
+      const pw = hash("demo1234"), U = (username, display_name) => { const u = { id: uuid(), username, display_name, pw, consent_health_at: new Date().toISOString(), consent_version: "2026-12-01" }; db.users.push(u); return u.id; };
       const sa = U("sascha", "Sascha"), ka = U("katharina", "Katharina"), jo = U("jonas", "Jonas");
       const fid = uuid(), ago = (h) => new Date(Date.now() - h * 3600e3).toISOString();
       db.families.push({ id: fid, name: "Familie Hammel", invite_code: "HAM7QX4KPZ", invite_expires_at: new Date(Date.now() + 14 * 864e5).toISOString(), created_by: sa, created_at: ago(24 * 20), retention_months: 24 });
       db.members.push({ family_id: fid, user_id: sa, role: "admin", joined_at: ago(480) }, { family_id: fid, user_id: ka, role: "helper", joined_at: ago(470) }, { family_id: fid, user_id: jo, role: "helper", joined_at: ago(300) });
       const hi = uuid(), we = uuid();
-      db.seniors.push({ id: hi, family_id: fid, name: "Oma Hilde", address: "Ahornweg 12, 50667 Köln", info: "Ahornweg 12, 1. OG\nHausarzt: Dr. Weber, Tel. 0221 123456\nErsatzschlüssel bei Nachbarin Frau Kurz", color: 0, created_at: ago(480),
+      db.seniors.push({ id: hi, family_id: fid, name: "Oma Hilde", address: "Ahornweg 12, 50667 Köln", info: "Ahornweg 12, 1. OG\nErsatzschlüssel bei Nachbarin Frau Kurz", color: 0, created_at: ago(480),
           allergies: "Penicillin, Pflaster (Hautrötung)", mobility: "Rollator in der Wohnung, draußen nur mit Begleitung. Treppe langsam, Handlauf rechts.", likes: "Morgens Tee statt Kaffee, Schlager im Radio, Spaziergang im Park", dislikes: "Laute Musik, zu warmes Essen, wenn man sie hetzt", profile_updated_by: ka, profile_updated_at: ago(30),
           birthdate: "1941-03-14", blood_type: "A+", diagnoses: "Diabetes Typ 2 (Tabletten)\nBluthochdruck\nLeichte Demenz – braucht Ruhe und kurze Sätze", directive: "Patientenverfügung im blauen Ordner, Wohnzimmerschrank. Vorsorgevollmacht: Sascha", doctor_questions: "Blutdruck morgens öfter über 140 – Ramipril anpassen?\nWadenkrämpfe nachts – Magnesium weiter nehmen?" },
         { id: we, family_id: fid, name: "Opa Werner", address: "Ahornweg 12, 50667 Köln", info: "Wohnt mit Oma Hilde im Ahornweg 12\nTagespflege „Am Park“ Mo–Fr 9–16 Uhr", color: 1, created_at: ago(470),
@@ -563,7 +591,7 @@ window.PF_DEMO_BACKEND = function (C) {
         allergies: null, mobility: "Geht am Stock, Treppe mit Hilfe", likes: "Kreuzworträtsel, Kaffee mit Milch", dislikes: null, profile_updated_by: sa, profile_updated_at: ago(150),
         birthdate: "1947-05-20", blood_type: null, diagnoses: "Beginnende Demenz", directive: null, doctor_questions: null });
       // Demo: Einverständnis bereits bestätigt (Oma/Opa selbst, Gerda über Vollmacht) – der Nachfrage-Hinweis erscheint nur bei unbestätigten Personen
-      db.seniors.filter((x) => x.family_id === fid).forEach((x) => Object.assign(x, { consent_at: x.created_at, consent_by: sa, consent_source: x.id === ge ? "proxy" : "self", consent_version: "2026-11-30" }));
+      db.seniors.filter((x) => x.family_id === fid).forEach((x) => Object.assign(x, { consent_at: x.created_at, consent_by: sa, consent_source: x.id === ge ? "proxy" : "self", consent_version: "2026-12-01" }));
       const t0 = today(), at = (d, h, m = 0) => { const x = new Date(addDays(t0, d) + "T12:00:00"); x.setHours(h, m, 0, 0); return x.toISOString(); };
       const a1 = uuid(), a2 = uuid(), a3 = uuid();
       const K = (o) => { const c = { id: uuid(), family_id: fid, org: null, address: null, phone: null, email: null, note: null, senior_id: null, created_by: sa, created_at: ago(200), updated_at: ago(200), ...o }; db.contacts.push(c); return c.id; };
@@ -584,16 +612,16 @@ window.PF_DEMO_BACKEND = function (C) {
       db.appts.push({ id: uuid(), family_id: fid, senior_id: ge, title: "Pflegedienst", kind: "pflege", starts_at: at(0, 9), ends_at: at(0, 9, 30), location: "Lindenstr. 4", notes: "Kommt jeden Morgen", assignee_id: null, created_by: sa, created_at: ago(60) },
         { id: uuid(), family_id: fid, senior_id: we, title: "Physiotherapie", kind: "pflege", starts_at: at(0, 11), ends_at: at(0, 11, 45), location: "Praxis Lenz", notes: null, assignee_id: jo, created_by: jo, created_at: ago(60) });
       const T = (o) => db.tasks.push({ id: uuid(), family_id: fid, senior_id: null, appointment_id: null, notes: null, assignee_id: null, status: "open", due_date: null, due_time: null, recurrence: "none", created_by: sa, created_at: ago(30), updated_at: ago(30), started_by: null, completed_by: null, completed_at: null, ...o });
-      T({ title: "Medikament geben (morgens)", senior_id: hi, assignee_id: ka, due_date: t0, due_time: "08:00", recurrence: "daily", status: "done", completed_by: ka, completed_at: ago(3) });
-      T({ title: "Medikament geben (abends)", senior_id: hi, assignee_id: sa, due_date: t0, due_time: "19:00", recurrence: "daily" });
+      T({ title: "Wäsche aufhängen", senior_id: hi, assignee_id: ka, due_date: t0, due_time: "08:00", recurrence: "daily", status: "done", completed_by: ka, completed_at: ago(3) });
+      T({ title: "Schlüssel hinterlegen", senior_id: hi, assignee_id: sa, due_date: t0, due_time: "19:00", recurrence: "daily" });
       T({ title: "Einkaufen: Milch, Brot, Obst", senior_id: hi, assignee_id: jo, due_date: t0, status: "in_progress", started_by: jo, notes: "Liste hängt am Kühlschrank" });
-      T({ title: "Rezept in der Apotheke abholen", senior_id: we, due_date: t0 });
-      T({ title: "Begleitung: Hausarzt Dr. Weber", senior_id: hi, appointment_id: a1, assignee_id: sa, due_date: addDays(t0, 1), due_time: "09:00" });
+      T({ title: "Post holen", senior_id: we, due_date: t0 });
+      T({ title: "Begleitung zum Termin", senior_id: hi, appointment_id: a1, assignee_id: sa, due_date: addDays(t0, 1), due_time: "09:00" });
       T({ title: "Geschenk besorgen", senior_id: we, appointment_id: a2, assignee_id: ka, due_date: addDays(t0, 2) });
       T({ title: "Besuch machen", senior_id: we, assignee_id: jo, due_date: addDays(t0, 4), recurrence: "weekly" });
       T({ title: "Pflegekasse anrufen (Antrag)", senior_id: hi, created_by: ka });
       T({ title: "Einkauf bringen", senior_id: ge, assignee_id: sa, due_date: t0, due_time: "16:30" });
-      T({ title: "Blutdruck messen", senior_id: ge, due_date: t0 });
+      T({ title: "Müll rausbringen", senior_id: ge, due_date: t0 });
       T({ title: "Blumen gießen", senior_id: hi, due_date: addDays(t0, -1), status: "done", completed_by: jo, completed_at: ago(20) });
       const tasks = db.tasks;
       db.notes.push({ id: uuid(), family_id: fid, senior_id: hi, task_id: null, author_id: ka, body: "Oma mag morgens lieber Tee als Kaffee.", created_at: ago(70) });
@@ -688,6 +716,8 @@ window.PF_DEMO_BACKEND = function (C) {
         VT(hi, "temp", -1, 9, { v1: 37.1 }, sa); VT(hi, "temp", -4, 8.5, { v1: 36.7 }, ka); VT(hi, "spo2", -1, 9.1, { v1: 96, pulse: 74 }, sa);
       }
       db.messages.sort((a, b) => a.created_at.localeCompare(b.created_at));
+      db.plans = db.meds.map((m) => ({ id: m.id, family_id: fid, senior_id: m.senior_id, title: (m.name + (m.dosage ? " " + m.dosage : "")).slice(0, 120), body: m.notes || "", category: "Medikamente", color: 0, recurrence: "daily", weekdays: [], times: [...(m.times || [])], start_date: t0, end_date: null, visibility: "family", members: [], paused: m.active === false, remind: true, created_by: sa, created_at: m.created_at }));
+      db.planDone = [];
       localStorage.setItem(SKEY, JSON.stringify({ uid: sa })); localStorage.setItem("pf-fid", fid); localStorage.setItem("pf-known", "1");
       save();
     },

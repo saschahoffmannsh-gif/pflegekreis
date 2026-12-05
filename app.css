@@ -1379,6 +1379,26 @@ button,.nav,.nav a,.nav-new,.chip,.hht,.ppl,.otake,.hhtake,.top,.sr-top{user-sel
 input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),textarea,select{font-size:max(16px,1em)}
 .sr-bp input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),.sr-one input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]){font-size:1.8em}
 .sr-page{flex:1 1 auto;min-height:0;width:100%}
+.nnote{box-shadow:inset 4px 0 0 var(--nc,#0F6B63);grid-template-columns:52px minmax(0,1fr) auto;align-items:center}
+.nnote .tt{grid-column:2;grid-row:1}
+.nnote .ncat{grid-column:2;grid-row:2;font-size:16px;color:var(--muted)}
+.nnote .ncheck{grid-column:3;grid-row:1 / span 2;align-self:center;white-space:nowrap}
+.ncheck{min-height:44px;min-width:44px;padding:0 12px;border:0;border-radius:12px;background:var(--acc);color:#fff;font:inherit;font-size:16px;font-weight:700}
+.ncheck.on{background:#fff;color:var(--acc-d);box-shadow:inset 0 0 0 1.5px var(--line)}
+.ncols{display:flex;gap:8px;flex-wrap:wrap}
+.ncol{position:relative}
+.ncol input{position:absolute;opacity:0;inset:0}
+.ncol span{display:block;width:44px;height:44px;border-radius:50%}
+.ncol input:checked+span{outline:3px solid var(--ink);outline-offset:2px}
+.wdays:not([hidden]){display:flex;flex-wrap:wrap;gap:6px}
+.wday{position:relative}
+.wday input{position:absolute;opacity:0}
+.wday span{display:flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;padding:0 8px;border-radius:12px;background:#fff;box-shadow:inset 0 0 0 1.5px var(--line);font-size:16px;font-weight:700}
+.wday input:checked+span{background:var(--acc);color:#fff;box-shadow:none}
+.nmem:not([hidden]){display:flex;flex-direction:column;gap:6px}
+.ndot{width:14px;height:14px;border-radius:50%;flex:none}
+#nf-times{display:flex;flex-wrap:wrap;gap:8px}
+#nf-times .inp{width:140px;font-size:16px}
 @media (hover:hover) and (pointer:fine){
   .tl-del:hover{background:var(--bad-soft);color:var(--bad)}
   .pw-toggle:hover{background:var(--acc-tint)}

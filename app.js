@@ -83,7 +83,7 @@ function liveBackend() {
     async load(fid, uid) {
       const since = new Date(Date.now() - 30 * 864e5).toISOString();
       const yday = (() => { const d = new Date(); d.setDate(d.getDate() - 7); return d.toLocaleDateString("sv-SE"); })(); // 7 Tage für Tagebuch/Woche
-      const [members, seniors, tasks, appts, contacts, notes, prefs, meds, doses, care, handoffs, vitals, shifts] = await Promise.all([
+      const [members, seniors, tasks, appts, contacts, notes, prefs, plans, planDone, care, handoffs, _noVitals, shifts] = await Promise.all([
         sb.from("pf_members").select("user_id,role,status,senior_id,joined_at,pf_profiles(display_name,username)").eq("family_id", fid),
         sb.from("pf_seniors").select("*").eq("family_id", fid).order("created_at"),
         sb.from("pf_tasks").select("*").eq("family_id", fid).or(`status.neq.done,completed_at.gte.${since}`).limit(500),
@@ -91,16 +91,20 @@ function liveBackend() {
         sb.from("pf_contacts").select("*").eq("family_id", fid).order("name").limit(500),
         sb.from("pf_notes").select("*").eq("family_id", fid).not("senior_id", "is", null).order("created_at").limit(500),
         sb.from("pf_notif_prefs").select("*").eq("user_id", uid).maybeSingle(),
-        sb.from("pf_medications").select("*").eq("family_id", fid).order("created_at").limit(200),
-        sb.from("pf_med_doses").select("*").eq("family_id", fid).gte("day", yday).limit(2000),
+        sb.from("pf_plan_notes").select("*, pf_plan_note_members(user_id)").eq("family_id", fid).limit(500),
+        sb.from("pf_plan_note_done").select("*").eq("family_id", fid).gte("day", yday).limit(2000),
         sb.from("pf_care_entries").select("*").eq("family_id", fid).gte("created_at", new Date(Date.now() - 8 * 864e5).toISOString()).order("created_at", { ascending: false }).limit(300),
         sb.from("pf_handoffs").select("*").eq("family_id", fid).order("created_at", { ascending: false }).limit(100),
-        sb.from("pf_vitals").select("*").eq("family_id", fid).gte("measured_at", new Date(Date.now() - 92 * 864e5).toISOString()).order("measured_at", { ascending: false }).limit(3000),
+        Promise.resolve({ data: [], error: null }),
         sb.from("pf_carer_shifts").select("*").eq("family_id", fid).limit(1000),
       ]);
       return {
         members: chk(members).map((m) => ({ user_id: m.user_id, role: m.role, status: m.status || "approved", senior_id: m.senior_id || null, joined_at: m.joined_at, display_name: m.pf_profiles?.display_name ?? "?", username: m.pf_profiles?.username ?? "" })),
-        seniors: chk(seniors), tasks: chk(tasks), appts: chk(appts), contacts: chk(contacts), notes: chk(notes), prefs: prefs.data || null, meds: chk(meds), doses: chk(doses), care: chk(care), handoffs: chk(handoffs), vitals: chk(vitals),
+        seniors: chk(seniors), tasks: chk(tasks), appts: chk(appts), contacts: chk(contacts), notes: chk(notes), prefs: prefs.data || null,
+        meds: [], doses: [], vitals: [],
+        plans: plans.error ? [] : (plans.data || []).map((n) => ({ ...n, members: (n.pf_plan_note_members || []).map((x) => x.user_id) })),
+        planDone: planDone.error ? [] : planDone.data || [],
+        care: chk(care), handoffs: chk(handoffs),
         shifts: shifts.error ? [] : shifts.data || [], // Einsatzplan (fehlt die Tabelle noch, läuft die App ohne)
       };
     },
@@ -108,15 +112,14 @@ function liveBackend() {
     async journal(fid, day) {
       const a = new Date(day + "T00:00:00"), b = new Date(a); b.setDate(b.getDate() + 1);
       const A = a.toISOString(), Bs = b.toISOString();
-      const [care, doses, handoffs, tasks, appts, vitals] = await Promise.all([
+      const [care, handoffs, tasks, appts, done] = await Promise.all([
         sb.from("pf_care_entries").select("*").eq("family_id", fid).gte("created_at", A).lt("created_at", Bs).limit(500),
-        sb.from("pf_med_doses").select("*").eq("family_id", fid).or(`day.eq.${day},and(given_at.gte.${A},given_at.lt.${Bs})`).limit(500),
         sb.from("pf_handoffs").select("*").eq("family_id", fid).lt("created_at", Bs).or(`ended_at.is.null,ended_at.gte.${A}`).limit(200),
         sb.from("pf_tasks").select("*").eq("family_id", fid).eq("status", "done").gte("completed_at", A).lt("completed_at", Bs).limit(300),
         sb.from("pf_appointments").select("*").eq("family_id", fid).gte("starts_at", A).lt("starts_at", Bs).limit(100),
-        sb.from("pf_vitals").select("*").eq("family_id", fid).gte("measured_at", A).lt("measured_at", Bs).limit(300),
+        sb.from("pf_plan_note_done").select("*").eq("family_id", fid).eq("day", day).limit(500),
       ]);
-      return { care: chk(care), doses: chk(doses), handoffs: chk(handoffs), tasks: chk(tasks), appts: chk(appts), vitals: chk(vitals) };
+      return { care: chk(care), doses: [], handoffs: chk(handoffs), tasks: chk(tasks), appts: chk(appts), vitals: [], planDone: done.error ? [] : done.data || [] };
     },
     // Arzt-Bericht: Einnahmen (seitenweise, je bis 1000 Zeilen) und Befinden für bis zu 90 Tage nachladen (nur lesen, per RLS)
     async report(fid, fromIso, fromDay, medIds = []) {
@@ -127,7 +130,7 @@ function liveBackend() {
     },
     realtime(fid, cb) {
       const ch = sb.channel("pf-" + fid);
-      for (const t of ["pf_tasks", "pf_appointments", "pf_contacts", "pf_notes", "pf_seniors", "pf_members", "pf_medications", "pf_med_doses", "pf_care_entries", "pf_handoffs", "pf_vitals", "pf_carer_shifts"])
+      for (const t of ["pf_tasks", "pf_appointments", "pf_contacts", "pf_notes", "pf_seniors", "pf_members", "pf_plan_notes", "pf_plan_note_done", "pf_care_entries", "pf_handoffs", "pf_carer_shifts"])
         ch.on("postgres_changes", { event: "*", schema: "public", table: t, filter: `family_id=eq.${fid}` }, cb);
       ch.subscribe();
       return () => sb.removeChannel(ch);
@@ -148,32 +151,32 @@ const SENIOR_COLORS = ["#D9785F", "#5B86A6", "#5E8C5A", "#8E6AA8", "#C08A2E", "#
 // Kontakte (Adressbuch): Ärzte, Apotheke, Pflegedienst …
 const CCAT = { arzt: ["Arzt / Ärztin", "steth"], facharzt: ["Fachärztin / Facharzt", "steth"], apotheke: ["Apotheke", "pill"], pflegedienst: ["Pflegedienst", "heart"], familie: ["Familie & Nachbarn", "fam"], sonstiges: ["Sonstiges", "user"] };
 const CCAT_SHORT = { arzt: "Arzt", facharzt: "Fachärztin", apotheke: "Apotheke", pflegedienst: "Pflegedienst", familie: "Familie", sonstiges: "Sonstiges" };
-const TASK_SUGGEST = ["Medikament geben", "Arztbesuch begleiten", "Einkaufen", "Besuch machen", "Rezept abholen", "Anrufen"];
+const TASK_SUGGEST = ["Einkaufen", "Besuch machen", "Anrufen", "Schlüssel hinterlegen", "Blumen gießen"];
 const PREFS = [
   ["new_task", "Neue Aufgaben in der Familie"],
   ["assigned", "Mir zugewiesene Aufgaben (und wenn meine erledigt wurden)"],
   ["appointment", "Neue Termine"],
-  ["med_missed", "Medikament nicht rechtzeitig als gegeben markiert"],
   ["handoff", "Übergaben („Ich bin jetzt bei …“ / „Ich gehe“)"],
-  ["care_important", "Wichtige Kurz-Einträge (unruhig, Schmerzen, Besonderheit)"],
+  ["care_important", "Wichtige Kurz-Einträge"],
   ["carer_arrive", "Pflegedienst ist da (Beginn laut Einsatzplan)"],
 ];
-const DEF_PREFS = { new_task: true, assigned: true, appointment: true, chat_family: false, chat_threads: false, med_missed: true, handoff: true, care_important: true, carer_arrive: false, push_details: false };
+const DEF_PREFS = { new_task: true, assigned: true, appointment: true, chat_family: false, chat_threads: false, handoff: true, care_important: true, carer_arrive: false, push_details: false };
 const CARE = {
   med: { e: "💊", n: "Medikament gegeben" }, ate_well: { e: "🍽️", n: "Hat gut gegessen" }, ate_little: { e: "🥄", n: "Wenig gegessen" },
   slept_well: { e: "😴", n: "Gut geschlafen" }, slept_bad: { e: "🌙", n: "Schlecht geschlafen" }, mood_good: { e: "😊", n: "Gute Laune" },
-  restless: { e: "😟", n: "War unruhig", imp: true }, pain: { e: "🤕", n: "Hat Schmerzen", imp: true }, special: { e: "⚠️", n: "Besonderheit heute", imp: true },
+  restless: { e: "😟", n: "War unruhig", imp: true }, pain: { e: "📌", n: "Hinweis", imp: true }, special: { e: "📌", n: "Besonderes", imp: true },
+  visit: { e: "☕", n: "Besuch" }, errand: { e: "✅", n: "Erledigt" },
 };
 // nur in der Senioren-Ansicht („Wie geht's mir?“, „Hilfe holen“) – nicht als Schnell-Chips für Helfer
 const CARE_SR = { mood_ok: { e: "😐", n: "Geht so" }, mood_bad: { e: "☹️", n: "Fühlt sich nicht gut", imp: true }, help: { e: "🔔", n: "Hat um Hilfe gebeten", imp: true } };
 const careK = (k) => CARE[k] || CARE_SR[k] || { e: "•", n: k };
-const CONSENT_VERSION = "2026-11-30";
-const CONSENT_HEALTH = "Ich willige ausdrücklich ein, dass Pflegekreis Gesundheitsdaten speichert und nur meiner Familie zeigt, um die Pflege gemeinsam zu organisieren. Gesundheitsdaten sind hier Medikamente, Messwerte, Tagebuch und Termine. Ich kann diese Einwilligung jederzeit widerrufen (Art. 9 Abs. 2 lit. a, Art. 7 Abs. 3 DSGVO). Mehr steht in der Datenschutzerklärung.";
+const CONSENT_VERSION = "2026-12-01";
+const CONSENT_HEALTH = "Pflegekreis ist kein Ort für Gesundheitsdaten. Trag hier nichts Medizinisches ein. Notizen sind frei und nur für eure Organisation gedacht.";
 const PRIVACY_HREF = `<a href="datenschutz.html" target="_blank" rel="noopener">Datenschutzerklärung</a>`;
 const CONSENT_PRIVACY = `Ich habe die ${PRIVACY_HREF} gelesen. Meine Angaben werden gespeichert und nur den Mitgliedern meiner Familie angezeigt.`;
 // Kurze Fassung am Häkchen; der volle Wortlaut bleibt im Text (aufklappbar) und in der Datenschutzerklärung.
 const CONSENT_PRIVACY_SHORT = `Ich habe die ${PRIVACY_HREF} gelesen. Meine Angaben werden gespeichert und nur meiner Familie angezeigt.`;
-const CONSENT_HEALTH_SHORT = `Ich willige ausdrücklich ein: Gesundheitsdaten (Medikamente, Messwerte, Tagebuch, Termine) dürfen gespeichert werden, um die Pflege gemeinsam zu organisieren. Widerruf jederzeit. ${PRIVACY_HREF}`;
+const CONSENT_HEALTH_SHORT = `Trag hier keine Gesundheitsdaten ein. Notizen sind frei. ${PRIVACY_HREF}`;
 function agreeBox(name, summary, full) {
   const id = "agree-" + name;
   return `<label class="cbx agree"><input type="checkbox" name="${name}" required aria-describedby="${id}"><span class="agree-t"><span class="agree-sum">${summary}</span><span class="more-full" id="${id}" hidden>${full}</span> <button type="button" class="more" aria-expanded="false" aria-controls="${id}">Mehr erfahren</button></span></label>`;
@@ -284,7 +287,7 @@ const ava = (id, size = "") => `<span class="ava ${size}" style="background:${mH
 // Eingetragen hat es weiterhin, wer abhakt (given_by / completed_by / created_by / author_id); done_by_* sagt, wer es gemacht hat.
 const DONE_T = { dose: ["doses", "given_by", "given_at"], task: ["tasks", "completed_by", "completed_at"], vital: ["vitals", "created_by", "measured_at"], care: ["care", "author_id", "created_at"] };
 const carerC = (x) => (x?.carer_contact_id && (S.D?.contacts || []).find((c) => c.id === x.carer_contact_id)) || null;
-const carersFor = (sid) => (S.D?.contacts || []).filter((c) => c.category === "pflegedienst" && (!c.senior_id || !sid || c.senior_id === sid));
+const carersFor = (sid) => (S.D?.contacts || []).filter((c) => /pflege/i.test(c.category || "") && (!c.senior_id || !sid || c.senior_id === sid));
 const isCarer = (x) => x?.done_by_kind === "carer";
 const doerUid = (x, by) => (x?.done_by_kind === "member" && x.done_by_user) || by;
 const carerName = (x) => carerC(x)?.name || "Pflegedienst";
@@ -673,8 +676,8 @@ async function busy(btn, fn, quiet = false) {
 const call = (action, body = {}) => API.fn(action, { family_id: S.fid, ...body });
 const fd = (form) => Object.fromEntries(new FormData(form).entries());
 // ---------- Einverständnis der betreuten Person (Phase 30) ----------
-const CONSENT_PERSON = "Ich bestätige: Die betreute Person hat ausdrücklich eingewilligt, dass ihre Gesundheitsdaten hier für die Familie gespeichert werden – oder ich darf rechtlich für sie handeln (Vorsorgevollmacht oder Betreuung).";
-const CONSENT_PERSON_MANY = "Ich bestätige: Die betreuten Personen haben ausdrücklich eingewilligt, dass ihre Gesundheitsdaten hier für die Familie gespeichert werden – oder ich darf rechtlich für sie handeln (Vorsorgevollmacht oder Betreuung).";
+const CONSENT_PERSON = "Ich bestätige: Die Person ist einverstanden, dass wir hier Notizen für sie führen – oder ich darf sie vertreten (Vorsorgevollmacht oder Betreuung).";
+const CONSENT_PERSON_MANY = "Ich bestätige: Die Personen sind einverstanden, dass wir hier Notizen für sie führen – oder ich darf sie vertreten (Vorsorgevollmacht oder Betreuung).";
 const CSRC = { self: "Die Person selbst", proxy: "Vorsorgevollmacht / Betreuung" };
 const consentBlock = (txt = CONSENT_PERSON) => `<div class="consent-box"><label class="cbx"><input type="checkbox" name="consent" required><span>${txt}</span></label>
   <p class="fh">Die betreute Person kann die Einwilligung jederzeit widerrufen.</p>
@@ -698,7 +701,7 @@ function consentSheet(sid) {
   const list = sid ? noConsent().filter((x) => x.id === sid) : noConsent(); if (!list.length) return;
   const names = joinDe(list.map((x) => x.name));
   const { sh, close } = openSheet(`<h2>Einverständnis bestätigen</h2>
-    <p class="muted small">Damit alles sauber ist: Bitte bestätige einmal, dass ${list.length === 1 ? esc(names) + " einverstanden ist" : esc(names) + " einverstanden sind"}, Gesundheitsdaten hier zu speichern – oder dass du mit Vorsorgevollmacht oder Betreuung handeln darfst. Pflegekreis funktioniert auch ohne diese Bestätigung weiter.</p>
+    <p class="muted small">Damit alles sauber ist: Bitte bestätige einmal, dass ${list.length === 1 ? esc(names) + " einverstanden ist" : esc(names) + " einverstanden sind"}, dass ihr hier Notizen führt – oder dass du mit Vorsorgevollmacht oder Betreuung handeln darfst. Pflegekreis funktioniert auch ohne diese Bestätigung weiter.</p>
     <form id="cf" class="form">
       ${list.length > 1 ? `<div class="cpeople">${list.map((x) => `<label class="cbx"><input type="checkbox" name="sid" value="${x.id}" checked><span>${sAva(x, "xxs")} ${esc(x.name)}</span></label>`).join("")}</div>` : ""}
       ${consentBlock(list.length === 1 ? CONSENT_PERSON : CONSENT_PERSON_MANY)}
@@ -754,20 +757,18 @@ async function boot() {
 // Einwilligung Art. 9: fehlt der Zeitpunkt oder die aktuelle Textversion, einmal nachfragen
 function needsHealthConsent(me) {
   if (!me) return false;
-  if (me.consent_health_at === null) return true;
-  if (!me.consent_health_at) return false;
-  return me.consent_version !== CONSENT_VERSION;
+  if (me.consent_version === undefined && me.consent_health_at === undefined) return false;
+  return (me.consent_version || "") !== CONSENT_VERSION;
 }
 async function consentGate() {
   if (!needsHealthConsent(S.me)) return;
   await new Promise((resolve) => {
     app.innerHTML = `<main class="auth consent-gate">
-      ${authHead("Kurz noch deine Zustimmung")}
+      ${authHead("Kurz zum Mitmachen")}
       <form id="cgf" class="card form">
-        <p>Für Gesundheitsdaten brauchen wir deine ausdrückliche Einwilligung in der aktuellen Fassung. Ohne sie kann Pflegekreis nicht genutzt werden.</p>
-        ${agreeBox("consent_health", CONSENT_HEALTH_SHORT, CONSENT_HEALTH)}
+        <p>${CONSENT_HEALTH}</p>
         <p class="err"></p>
-        <button class="btn block big" type="submit">Zustimmen und weiter</button>
+        <button class="btn block big" type="submit">Verstanden</button>
       </form>
       <p class="center"><button class="link" id="cg-lo">Nicht jetzt – abmelden</button></p>
       ${LEGAL}
@@ -929,8 +930,8 @@ function renderAuth(err = "") {
         ${mode === "register" ? `<p class="fh" id="a-user-h">Damit meldest du dich später an.</p>` : ""}
         <label class="f" for="a-pw">Passwort</label>
         ${pwWrap("a-pw", `name="password" type="password" required minlength="${mode === "register" ? 10 : 1}" autocomplete="${mode === "register" ? "new-password" : "current-password"}" placeholder="${mode === "register" ? "mindestens 10 Zeichen" : ""}"`)}
-        ${mode === "register" ? `${agreeBox("consent", CONSENT_PRIVACY_SHORT, CONSENT_PRIVACY)}
-        ${agreeBox("consent_health", CONSENT_HEALTH_SHORT, CONSENT_HEALTH)}
+        ${mode === "register" ? `<p class="fh">${CONSENT_HEALTH_SHORT}</p>
+        ${agreeBox("consent", CONSENT_PRIVACY_SHORT, CONSENT_PRIVACY)}
         <label class="cbx agree"><input type="checkbox" name="age_16" required><span>Ich bin mindestens 16 Jahre alt.</span></label>
         ${C.captchaSiteKey ? `<div id="captcha" class="captcha"></div>` : ""}` : ""}
         <p class="err">${esc(err)}</p>
@@ -950,7 +951,7 @@ function renderAuth(err = "") {
       const v = fd(e.target), username = String(v.username).trim().toLowerCase(), btn = e.target.querySelector("button[type=submit]");
       try {
         await busy(btn, async () => {
-          if (mode === "register") await API.fn("signup", { username, password: v.password, display_name: v.display, consent: !!v.consent, consent_health: !!v.consent_health, age_16: !!v.age_16, captcha_token: captchaToken() });
+          if (mode === "register") await API.fn("signup", { username, password: v.password, display_name: v.display, consent: !!v.consent, age_16: !!v.age_16, captcha_token: captchaToken() });
           await API.signIn(username, v.password);
         });
         localStorage.setItem("pf-known", "1");
@@ -1119,15 +1120,19 @@ function srHome(s) {
   const carer = cw ? `<div class="sr-carer now"><span class="sr-cico" aria-hidden="true">${ICON.carer}</span><span><b>Der Pflegedienst ist jetzt da</b><small>${esc(cw.c.name)} · bis ${hmMs(cw.e)} Uhr</small></span></div>`
     : cn ? `<div class="sr-carer"><span class="sr-cico" aria-hidden="true">${ICON.carer}</span><span><b>Heute kommt der Pflegedienst um ${hmMs(cn.s)} Uhr</b><small>${esc(cn.c.name)}</small></span></div>` : "";
   return `${carer}<div class="sr-grid">
-    ${tile("#/s/med", "💊", "Meine Medikamente", medSub, d.now.length ? "due" : "")}
+    ${tile("#/s/med", "📝", "Meine Notizen", (S.D.plans || []).some((n) => n.senior_id === s.id) ? "Heute und später" : "Noch keine")}
     ${tile("#/s/heute", "📅", "Heute", apSub)}
     ${tile("#/s/wie", feel ? careK(feel.kind).e : "🙂", "Wie geht's mir?", feel ? `Eingetragen ${hm(feel.created_at)} Uhr` : "Kurz antippen")}
-    ${tile("#/s/mess", "🩺", "Wert messen", "Blutdruck · Zucker")}
-    ${tile("#/s/ruf", "📞", "Anrufen", "Familie · Arzt")}
+    ${tile("#/s/ruf", "📞", "Anrufen", "Nummern")}
   </div>
   <button class="sr-help" id="sr-help"><span aria-hidden="true">🔔</span><span><b>Hilfe holen</b><small>Deine Familie bekommt sofort Bescheid</small></span></button>`;
 }
 function srMeds(s) {
+  const xs = notesOn(today(), (n) => n.senior_id === s.id);
+  const row = (x) => `<div class="sr-dose ${x.done ? "given" : ""}"><div class="sr-dt"><b>${esc(x.slot || "–")}</b><small>${x.slot ? "Uhr" : ""}</small></div><div class="sr-db"><b>${esc(x.n.title)}</b>${x.n.category ? `<small>${esc(x.n.category)}</small>` : ""}${x.done ? `<span class="sr-ok">✓ Erledigt</span>` : ""}</div>${x.done ? `<button class="sr-undo" data-nundo="${x.n.id}|${x.day}|${x.slot}">Zurück</button>` : `<button class="sr-take" data-ndone="${x.n.id}|${x.day}|${x.slot}">${ICON.check}<span>Erledigt</span></button>`}</div>`;
+  return `<h1 class="sr-title">📝 Meine Notizen</h1>${xs.length ? `<div class="sr-list">${xs.map(row).join("")}</div>` : `<p class="sr-empty">Für heute ist keine Notiz fällig.</p>`}`;
+}
+function srMedsOld(s) {
   const d = srDoses(s.id);
   const row = (x) => `<div class="sr-dose ${x.status}" data-fk="d:${x.med.id}|${x.slot}"><div class="sr-dt"><b>${x.slot}</b><small>Uhr</small></div><div class="sr-db"><b>${esc(x.med.name)}</b>${x.med.dosage ? `<small>${esc(x.med.dosage)}</small>` : ""}${x.med.note ? `<small class="muted">${esc(x.med.note)}</small>` : ""}
     ${x.status === "given" ? `<span class="sr-ok">✓ Genommen ${hm(x.dose.given_at)} Uhr${x.dose.given_by !== S.uid ? ` · ${esc(nmPlain(x.dose.given_by))}` : ""}</span>` : x.status === "missed" ? `<span class="sr-late">Noch nicht genommen</span>` : ""}</div>
@@ -1229,6 +1234,7 @@ function bindSenior(pg, s) {
   if (!s) return;
   const root = $("#page");
   if ($("#sr-help")) $("#sr-help").onclick = () => srHelp(s);
+  bindPlanNotes(root);
   $$("[data-give]", root).forEach((b) => (b.onclick = async () => {
     const [medication_id, day, slot] = b.dataset.give.split("|");
     const r = await busy(b, () => call("dose_give", { medication_id, day, slot })).catch(() => null);
@@ -1329,7 +1335,106 @@ window.__pfAid = { partners: () => partners(), on: () => recOn(), open: () => ai
 
 // ---------- Layout ----------
 function route() { const h = location.hash.replace(/^#\/?/, "").split("/"); return { page: h[0] || "home", id: h[1] || null, sub: h[2] || null }; }
-const NAV = [["home", "#/", "Heute", ICON.home], ["werte", "#/werte", "Werte", ICON.vit], ["tagebuch", "#/tagebuch", "Tagebuch", ICON.book], ["kontakte", "#/kontakte", "Kontakte", ICON.contacts]];
+const NAV = [["home", "#/", "Heute", ICON.home], ["notizen", "#/notizen", "Notizen", ICON.note], ["tagebuch", "#/tagebuch", "Tagebuch", ICON.book], ["kontakte", "#/kontakte", "Kontakte", ICON.contacts]];
+const NOTE_COLORS = ["#5E746C", "#0F6B63", "#3D6D8C", "#8A6A3E", "#6A5A86", "#8C5360"];
+const NOTE_SUGGEST = ["Erinnerung", "Haushalt", "Besuch", "Einkauf", "Medikamente", "Sonstiges"];
+const NOTE_WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+function noteWd(day) { return (parseD(day).getDay() + 6) % 7; }
+function noteOccurs(n, day) {
+  if (!n || n.paused || !n.start_date) return false;
+  if (day < n.start_date || (n.end_date && day > n.end_date)) return false;
+  const wd = noteWd(day);
+  if (n.recurrence === "once") return day === n.start_date;
+  if (n.recurrence === "daily") return true;
+  if (n.recurrence === "weekdays") return (n.weekdays || []).map(Number).includes(wd);
+  if (n.recurrence === "weekly") return wd === noteWd(n.start_date);
+  if (n.recurrence === "monthly") return parseD(day).getDate() === parseD(n.start_date).getDate();
+  return false;
+}
+function noteSlots(n) { const t = (n.times || []).filter(Boolean); return t.length ? [...t].sort() : [""]; }
+function noteDoneRow(n, day, slot) { return (S.D.planDone || []).find((d) => d.note_id === n.id && d.day === day && (d.slot || "") === (slot || "") && d.done_at); }
+function notesOn(day, forS = (n) => inFocus(n.senior_id)) {
+  const out = [];
+  for (const n of S.D.plans || []) if (forS(n) && noteOccurs(n, day)) for (const slot of noteSlots(n)) out.push({ n, day, slot, done: noteDoneRow(n, day, slot) });
+  return out.sort((a, b) => (a.slot || "99:99").localeCompare(b.slot || "99:99") || a.n.title.localeCompare(b.n.title, "de"));
+}
+function noteRow(x) {
+  const c = NOTE_COLORS[Number(x.n.color) || 0] || NOTE_COLORS[0];
+  const who = x.done ? `Erledigt${x.done.done_by ? " · " + (x.done.done_by === S.uid ? "du" : nmPlain(x.done.done_by)) : ""}` : (x.n.category || "Notiz");
+  const key = `${x.n.id}|${x.day}|${x.slot}`;
+  return `<div class="ro nnote" style="--nc:${c}"><span class="tm">${esc(x.slot || "–")}</span><div class="tt"><b>${esc(x.n.title)}</b></div><span class="ncat">${esc(who)}</span>${x.done ? `<button type="button" class="ncheck on" data-nundo="${key}">Zurück</button>` : `<button type="button" class="ncheck" data-ndone="${key}">Erledigt</button>`}</div>`;
+}
+function noteCard(n) {
+  const c = NOTE_COLORS[Number(n.color) || 0] || NOTE_COLORS[0];
+  const rec = { once: "einmalig", daily: "täglich", weekdays: "an Wochentagen", weekly: "wöchentlich", monthly: "monatlich" }[n.recurrence] || n.recurrence;
+  const when = (n.times || []).join(", ");
+  return `<button type="button" class="mrow" data-note="${n.id}"><span class="ndot" style="background:${c}"></span><span><b>${esc(n.title)}${n.paused ? " (Pause)" : ""}</b><small class="muted">${esc([n.category, rec, when].filter(Boolean).join(" · "))}</small></span></button>`;
+}
+async function noteToggle(key, done) {
+  const [note_id, day, slot] = key.split("|");
+  const ok = await call(done ? "plan_note_done" : "plan_note_undo", { note_id, day, slot: slot || "" }).catch((e) => { toast(e.message); return null; });
+  if (ok) await reload();
+}
+function bindPlanNotes(root) {
+  $$("[data-ndone]", root).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); noteToggle(b.dataset.ndone, true); }));
+  $$("[data-nundo]", root).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); noteToggle(b.dataset.nundo, false); }));
+  $$("[data-note]", root).forEach((b) => (b.onclick = () => noteForm((S.D.plans || []).find((n) => n.id === b.dataset.note))));
+}
+function pageNotes() {
+  fabCtx("new-note", "Notiz");
+  const xs = [...(S.D.plans || [])].filter((n) => inFocus(n.senior_id)).sort((a, b) => (a.paused - b.paused) || a.title.localeCompare(b.title, "de"));
+  const todayXs = notesOn(today());
+  return `<div class="page-h"><h1 class="hi">${ICON.note}<span>Notizen</span></h1><p class="muted small">Frei formuliert. Trag hier nichts Medizinisches ein.</p></div>
+    <button class="btn block" data-act="new-note">Notiz anlegen</button>
+    ${todayXs.length ? `<h3 class="sec">Heute</h3><div class="list card">${todayXs.map((x) => noteRow(x)).join("")}</div>` : ""}
+    <h3 class="sec">Alle</h3><div class="card list-card">${xs.map(noteCard).join("") || `<p class="muted small pad">Noch keine Notiz.</p>`}</div>`;
+}
+function noteForm(n = {}) {
+  const times = [...(n.times || [])];
+  if (!times.length) times.push("");
+  const days = new Set((n.weekdays || []).map(Number));
+  const vis = n.visibility === "selected" ? "selected" : "family";
+  const picked = new Set(n.members || []);
+  const { sh, close } = openSheet(`<h2>${n.id ? "Notiz bearbeiten" : "Neue Notiz"}</h2>
+    <form id="nf" class="form">
+      <label class="f" for="nf-title">Titel</label><input class="inp" id="nf-title" name="title" required maxlength="120" value="${esc(n.title || "")}" placeholder="z. B. Schlüssel mitnehmen">
+      <label class="f" for="nf-body">Text</label><textarea class="inp" id="nf-body" name="body" rows="3" maxlength="2000" placeholder="Was soll jemand wissen?">${esc(n.body || "")}</textarea>
+      <label class="f" for="nf-cat">Kategorie</label><input class="inp" id="nf-cat" name="category" maxlength="40" list="nf-cats" value="${esc(n.category || "")}" placeholder="frei, z. B. Haushalt">
+      <datalist id="nf-cats">${NOTE_SUGGEST.map((s) => `<option value="${esc(s)}">`).join("")}</datalist>
+      <p class="f">Farbe</p><div class="ncols" role="radiogroup">${NOTE_COLORS.map((c, i) => `<label class="ncol"><input type="radio" name="color" value="${i}" ${(Number(n.color) || 0) === i ? "checked" : ""}><span style="background:${c}"></span></label>`).join("")}</div>
+      ${S.D.seniors.length ? `<label class="f" for="nf-sen">Für wen</label><select class="inp" id="nf-sen" name="senior_id">${seniorOptions(n.senior_id, "Für alle")}</select>` : ""}
+      <p class="f">Turnus</p><div class="seg small wrap" id="nf-rec">${[["once", "Einmalig"], ["daily", "Täglich"], ["weekdays", "Wochentage"], ["weekly", "Wöchentlich"], ["monthly", "Monatlich"]].map(([k, l]) => `<button type="button" data-rec="${k}" class="${(n.recurrence || "once") === k ? "on" : ""}">${l}</button>`).join("")}</div>
+      <input type="hidden" name="recurrence" value="${n.recurrence || "once"}">
+      <div class="wdays" id="nf-days">${NOTE_WD.map((l, i) => `<label class="wday"><input type="checkbox" value="${i}" ${days.has(i) ? "checked" : ""}><span>${l}</span></label>`).join("")}</div>
+      <p class="f">Uhrzeiten <span class="muted">(optional, mehrere möglich)</span></p><div id="nf-times"></div><button type="button" class="link" id="nf-add">Uhrzeit hinzufügen</button>
+      <div class="grid2"><div><label class="f" for="nf-s">Start</label><input class="inp" id="nf-s" name="start_date" type="date" required value="${n.start_date || today()}"></div>
+        <div><label class="f" for="nf-e">Ende</label><input class="inp" id="nf-e" name="end_date" type="date" value="${n.end_date || ""}"></div></div>
+      <p class="f">Wer sieht die Notiz</p><div class="seg" id="nf-vis"><button type="button" data-vis="family" class="${vis === "family" ? "on" : ""}">Alle</button><button type="button" data-vis="selected" class="${vis === "selected" ? "on" : ""}">Ausgewählte</button></div>
+      <input type="hidden" name="visibility" value="${vis}">
+      <div class="nmem" id="nf-mem">${(S.D.members || []).map((m) => `<label class="cbx"><input type="checkbox" value="${m.user_id}" ${picked.has(m.user_id) ? "checked" : ""}><span>${esc(m.display_name)}</span></label>`).join("")}</div>
+      <label class="cbx"><input type="checkbox" name="remind" ${n.remind ? "checked" : ""}><span>Zur Uhrzeit erinnern</span></label>
+      <label class="cbx"><input type="checkbox" name="paused" ${n.paused ? "checked" : ""}><span>Pausieren</span></label>
+      <p class="err" id="nf-e"></p>
+      <div class="btns">${n.id ? `<button type="button" class="btn ghost danger-t" id="nf-del">Löschen</button>` : `<button type="button" class="btn ghost" data-close>Abbrechen</button>`}<button class="btn" type="submit">Speichern</button></div>
+    </form>`);
+  const drawT = () => { $("#nf-times", sh).innerHTML = times.map((t, i) => `<span class="tm"><input class="inp" type="time" value="${t}" data-i="${i}" aria-label="Uhrzeit ${i + 1}">${times.length > 1 ? `<button type="button" class="x" data-rm="${i}" aria-label="Uhrzeit entfernen">×</button>` : ""}</span>`).join(""); $$("#nf-times input", sh).forEach((x) => (x.onchange = () => (times[x.dataset.i] = x.value))); $$("#nf-times [data-rm]", sh).forEach((x) => (x.onclick = () => { times.splice(Number(x.dataset.rm), 1); drawT(); })); };
+  const syncDays = () => { $("#nf-days", sh).hidden = $('[name="recurrence"]', sh).value !== "weekdays"; $("#nf-mem", sh).hidden = $('[name="visibility"]', sh).value !== "selected"; };
+  drawT(); syncDays();
+  $("#nf-add", sh).onclick = () => { if (times.length < 8) { times.push("08:00"); drawT(); } };
+  $$("[data-rec]", sh).forEach((b) => (b.onclick = () => { $$("[data-rec]", sh).forEach((x) => x.classList.toggle("on", x === b)); $('[name="recurrence"]', sh).value = b.dataset.rec; syncDays(); }));
+  $$("[data-vis]", sh).forEach((b) => (b.onclick = () => { $$("[data-vis]", sh).forEach((x) => x.classList.toggle("on", x === b)); $('[name="visibility"]', sh).value = b.dataset.vis; syncDays(); }));
+  $("#nf", sh).onsubmit = async (e) => {
+    e.preventDefault(); const v = fd(e.target), el = $("#nf-e", sh);
+    const weekdays = $$("#nf-days input:checked", sh).map((x) => Number(x.value));
+    const member_ids = $$("#nf-mem input:checked", sh).map((x) => x.value);
+    if (v.recurrence === "weekdays" && !weekdays.length) { el.textContent = "Bitte mindestens einen Wochentag wählen"; return; }
+    if (v.visibility === "selected" && !member_ids.length) { el.textContent = "Bitte mindestens eine Person auswählen"; return; }
+    el.textContent = "";
+    const r = await busy(e.target.querySelector("[type=submit]"), () => call("plan_note_save", { id: n.id, title: v.title, body: v.body, category: v.category, color: Number(v.color) || 0, senior_id: v.senior_id || null, recurrence: v.recurrence, weekdays, times: times.filter(Boolean), start_date: v.start_date, end_date: v.end_date || null, visibility: v.visibility, member_ids, remind: !!v.remind, paused: !!v.paused }), true).catch((er) => { el.textContent = er.message; return null; });
+    if (!r) return; close(); toast("Gespeichert"); await reload();
+  };
+  if ($("#nf-del", sh)) $("#nf-del", sh).onclick = async () => { if (await confirmSheet("Notiz löschen?", "Die Notiz und ihre abgehakten Tage werden entfernt.")) { close(); await call("plan_note_delete", { id: n.id }).catch((e) => toast(e.message)); await reload(); } };
+}
 let lastPage = null;
 // „Neu“ sitzt fest in der Navigationsleiste (kein schwebender Knopf über Kacheln). Seiten können die Aktion anpassen (z. B. Tagebuch → „Eintrag“).
 let FAB = null;
@@ -1352,8 +1457,7 @@ function render(soft = false) {
     if (!soft && t) taskSheet(t); if (!soft && a) apptSheet(a);
     return;
   }
-  if (r.page === "werte" && r.id && senior(r.id)) { S.vSen = r.id; history.replaceState(null, "", "#/werte"); return render(soft); }
-  if (r.page === "bericht" && r.id && senior(r.id)) { history.replaceState(null, "", "#/person/" + r.id); render(soft); if (!soft) reportSheet(r.id); return; }
+  if (r.page === "werte" || r.page === "medikamente" || r.page === "bericht") { history.replaceState(null, "", "#/notizen"); return render(soft); }
   if (r.page === "chat" || r.page === "updates") { history.replaceState(null, "", "#/"); return render(soft); }
   if (r.page === "familie" || r.page === "einstellungen") { history.replaceState(null, "", "#/"); render(soft); if (!soft) settingsSheet(); return; }
   if (r.page === "kontakte" && r.id) { const c = contact(r.id); history.replaceState(null, "", "#/kontakte"); render(soft); if (!soft && c) contactSheet(c.id); return; }
@@ -1361,7 +1465,7 @@ function render(soft = false) {
   if (r.page === "uebergabe" && (r.id ? senior(r.id) : S.D.seniors.length === 1)) { const sid = r.id || S.D.seniors[0].id; (S.pTab ||= {})[sid] = "heute"; history.replaceState(null, "", "#/person/" + sid); return render(soft); }
   if (r.page === "person" && r.sub && senior(r.id)) { (S.pTab ||= {})[r.id] = r.sub; history.replaceState(null, "", "#/person/" + r.id); return render(soft); }
   if (r.page === "tagebuch" && r.id) { const J = jState(); if (senior(r.id)) { J.sen = r.id; J.view = "day"; } else if (/^\d{4}-\d{2}-\d{2}$/.test(r.id)) { J.day = r.id > today() ? today() : r.id; J.view = "day"; } history.replaceState(null, "", "#/tagebuch"); return render(soft); }
-  const pages = { home: pageHome, werte: pageVitals, tagebuch: pageJournal, kontakte: pageContacts, medikamente: pageMeds, person: pageSenior, uebergabe: pageHandoffPick };
+  const pages = { home: pageHome, notizen: pageNotes, tagebuch: pageJournal, kontakte: pageContacts, person: pageSenior, uebergabe: pageHandoffPick };
   const pg = pages[r.page] ? r.page : "home";
   const navKey = pg === "person" || pg === "uebergabe" || pg === "medikamente" ? "home" : pg;
   const from = lastPage;
@@ -1690,7 +1794,6 @@ function apptSheet(id) {
       </dl>
       ${new Date(a.ends_at || a.starts_at) >= Date.now() - 3600e3 ? assignBox(a, "appt") : a.assignee_id ? `<p class="muted small">Zuständig war ${esc(nm(a.assignee_id))}.</p>` : ""}
       ${c ? contactCard(c, a.location) : ""}
-      ${a.senior_id && senior(a.senior_id) && (a.kind === "arzt" || c?.category === "arzt" || c?.category === "facharzt") ? `<button class="btn block soft rep-btn" id="a-rep">${ICON.report}<span>Bericht für diesen Termin (PDF)</span></button>` : ""}
       <h3 class="sec">Aufgaben zum Termin</h3>
       <div class="list">${tasks.map((t) => taskRow(t, { noSenior: true })).join("") || '<p class="muted small">Noch keine – z. B. „Fahrt organisieren“ oder „Begleitung“.</p>'}</div>
       <button class="btn block soft" id="a-task">${ICON.plus} Aufgabe zum Termin</button>
@@ -1699,12 +1802,11 @@ function apptSheet(id) {
     $$("[data-contact]", top).forEach((b) => (b.onclick = () => { close(); contactSheet(b.dataset.contact); }));
     $("#a-task", top).onclick = () => { close(); taskForm({}, { appointment_id: a.id, senior_id: a.senior_id, due_date: isoDay(a.starts_at), title: a.kind === "arzt" ? `Begleitung: ${a.title}` : "" }); };
     $("#a-edit", top).onclick = () => { close(); apptForm(a); };
-    if ($("#a-rep", top)) $("#a-rep", top).onclick = () => { close(); reportSheet(a.senior_id, a.id); };
     $("#a-del", top).onclick = async () => { if (await confirmSheet("Termin löschen?", `„${a.title}“ wird für alle gelöscht. Verknüpfte Aufgaben und der Kontakt bleiben erhalten.`)) { close(); await busy(null, () => call("appt_delete", { id })).catch(() => {}); await reload(); } };
   });
 }
 function apptForm(a = {}, preset = {}) {
-  a = { kind: "arzt", ...preset, ...a };
+  a = { kind: "besuch", ...preset, ...a };
   if (!a.id && !a.senior_id) a.senior_id = soleSenior();
   const d = a.starts_at ? isoDay(a.starts_at) : (preset.day || today());
   const { sh, close } = openSheet(`<h2>${a.id ? "Termin bearbeiten" : "Neuer Termin"}</h2>
@@ -1713,7 +1815,7 @@ function apptForm(a = {}, preset = {}) {
       <div class="seg small wrap" id="af-kind">${Object.entries(KINDS).map(([k, v]) => `<button type="button" data-k="${k}" class="${a.kind === k ? "on" : ""}">${v.e} ${v.n}</button>`).join("")}</div>
       <input type="hidden" name="kind" value="${a.kind}">
       <label class="f" for="af-title">Titel</label>
-      <input class="inp" id="af-title" name="title" required maxlength="120" value="${esc(a.title || "")}" placeholder="z. B. Hausarzt Dr. Weber">
+      <input class="inp" id="af-title" name="title" required maxlength="120" value="${esc(a.title || "")}" placeholder="z. B. Besuch am Nachmittag">
       <div class="grid2">
         <div><label class="f" for="af-sen">Für wen?</label><select class="inp" id="af-sen" name="senior_id">${seniorOptions(a.senior_id, "Allgemein")}</select></div>
         <div><label class="f" for="af-as">Wer kümmert sich?</label><select class="inp" id="af-as" name="assignee_id">${memberOptions(a.assignee_id)}</select></div>
@@ -1723,11 +1825,11 @@ function apptForm(a = {}, preset = {}) {
         <div><label class="f" for="af-s">Von</label><input class="inp" type="time" id="af-s" name="start" required value="${a.starts_at ? hm(a.starts_at) : "10:00"}"></div>
         <div><label class="f" for="af-e">Bis (optional)</label><input class="inp" type="time" id="af-e" name="end" value="${a.ends_at ? hm(a.ends_at) : ""}"></div>
       </div>
-      <label class="f" for="af-c">Kontakt (Arzt, Praxis …)</label>
+      <label class="f" for="af-c">Kontakt</label>
       <div class="cpick"><select class="inp" id="af-c" name="contact_id">${contactOptions(a.contact_id)}</select><button type="button" class="btn soft cnew" id="af-cnew" aria-label="Neuen Kontakt anlegen">${ICON.plus}<span>Neu</span></button></div>
-      <p class="muted small cp-hint" id="af-ch">${(S.D.contacts || []).length ? "Übernimmt Adresse und Name – im Termin dann direkt anrufen oder hinnavigieren." : "Lege Ärzte einmal an – danach einfach auswählen."}</p>
+      <p class="muted small cp-hint" id="af-ch">${(S.D.contacts || []).length ? "Übernimmt Adresse und Name – im Termin dann direkt anrufen oder hinnavigieren." : "Lege einen Kontakt an – danach einfach auswählen."}</p>
       <label class="f" for="af-loc">Ort (optional)</label><input class="inp" id="af-loc" name="location" maxlength="200" value="${esc(a.location || "")}" placeholder="z. B. Praxis, Hauptstr. 5">
-      <label class="f" for="af-n">Notiz (optional)</label><textarea class="inp" id="af-n" name="notes" rows="2" maxlength="1000" placeholder="z. B. Versichertenkarte und Medikamentenplan mitnehmen">${esc(a.notes || "")}</textarea>
+      <label class="f" for="af-n">Notiz (optional)</label><textarea class="inp" id="af-n" name="notes" rows="2" maxlength="1000" placeholder="z. B. Unterlagen mitnehmen">${esc(a.notes || "")}</textarea>
       <div class="btns"><button type="button" class="btn ghost" data-close>Abbrechen</button><button class="btn" type="submit">${a.id ? "Speichern" : "Termin eintragen"}</button></div>
     </form>`);
   $$("[data-k]", sh).forEach((b) => (b.onclick = () => { $$("[data-k]", sh).forEach((x) => x.classList.toggle("on", x === b)); sh.querySelector('[name="kind"]').value = b.dataset.k; }));
@@ -2066,7 +2168,8 @@ const CORDER = ["arzt", "facharzt", "apotheke", "pflegedienst", "familie", "sons
 const sortContacts = (xs) => [...xs].sort((a, b) => CORDER.indexOf(a.category) - CORDER.indexOf(b.category) || a.name.localeCompare(b.name, "de"));
 function contactOptions(sel) {
   const xs = sortContacts((S.D.contacts || []).filter((c) => c.id === sel || inFocus(c.senior_id)));
-  return opt("", xs.length ? "Kein Kontakt" : "Noch keine Kontakte", !sel) + CORDER.map((k) => { const g = xs.filter((c) => c.category === k); return g.length ? `<optgroup label="${esc(CCAT[k][0])}">${g.map((c) => opt(c.id, c.name + (c.org && c.org !== c.name ? " · " + c.org : ""), c.id === sel)).join("")}</optgroup>` : ""; }).join("");
+  const extra = [...new Set(xs.map((c) => c.category).filter((k) => k && !CORDER.includes(k)))];
+  return opt("", xs.length ? "Kein Kontakt" : "Noch keine Kontakte", !sel) + [...CORDER, ...extra].map((k) => { const g = xs.filter((c) => c.category === k); return g.length ? `<optgroup label="${esc(CCAT[k]?.[0] || k)}">${g.map((c) => opt(c.id, c.name + (c.org && c.org !== c.name ? " · " + c.org : ""), c.id === sel)).join("")}</optgroup>` : ""; }).join("");
 }
 // Kontaktkarte im Termin: Name, Praxis, Adresse, Anrufen/Route
 function contactCard(c, loc) {
@@ -2082,10 +2185,11 @@ function contactRow(c) {
 }
 function pageContacts() {
   const xs = sortContacts((S.D.contacts || []).filter((c) => inFocus(c.senior_id))); // übernommen → nur Kontakte der eigenen Person(en) + allgemeine
-  const groups = CORDER.map((k) => { const g = xs.filter((c) => c.category === k); return g.length ? `<section class="cgroup"><h3 class="grp">${esc(CCAT[k][0])} <span class="muted">${g.length}</span></h3><div class="card list-card clist">${g.map(contactRow).join("")}</div></section>` : ""; }).join("");
-  return `<div class="page-h"><h1>Kontakte</h1><p class="muted">Ärzte, Apotheke, Pflegedienst – mit einem Tipp anrufen oder hinnavigieren.</p></div>${focusHint()}
+  const extra = [...new Set(xs.map((c) => c.category).filter((k) => k && !CORDER.includes(k)))];
+  const groups = [...CORDER, ...extra].map((k) => { const g = xs.filter((c) => c.category === k); return g.length ? `<section class="cgroup"><h3 class="grp">${esc(CCAT[k]?.[0] || k)} <span class="muted">${g.length}</span></h3><div class="card list-card clist">${g.map(contactRow).join("")}</div></section>` : ""; }).join("");
+  return `<div class="page-h"><h1>Kontakte</h1><p class="muted">Mit freier Bezeichnung – anrufen oder hinnavigieren.</p></div>${focusHint()}
     ${xs.length > 5 ? `<label class="csearch">${ICON.search}<input class="inp" id="csearch" type="search" placeholder="Suchen …" aria-label="Kontakte durchsuchen" autocomplete="off"></label>` : ""}
-    ${xs.length ? groups + `<p class="muted small center" id="c-none" hidden>Nichts gefunden.</p>` : `<div class="card empty">${sico("contact", "lg c")}<h3>Noch keine Kontakte</h3><p class="muted">Leg Hausarzt, Fachärzte, Apotheke oder Pflegedienst einmal mit Adresse und Telefon an – bei Terminen wählst du sie dann einfach aus.</p><button class="btn" data-act="new-contact">Kontakt anlegen</button></div>`}
+    ${xs.length ? groups + `<p class="muted small center" id="c-none" hidden>Nichts gefunden.</p>` : `<div class="card empty">${sico("contact", "lg c")}<h3>Noch keine Kontakte</h3><p class="muted">Leg einen Kontakt mit Bezeichnung, Adresse und Telefon an – bei Terminen wählst du ihn dann einfach aus.</p><button class="btn" data-act="new-contact">Kontakt anlegen</button></div>`}
     ${fabCtx("new-contact", "Kontakt")}`;
 }
 function contactSheet(id) {
@@ -2201,12 +2305,13 @@ function shiftForm(r, preset = {}) {
   };
 }
 function contactForm(c = {}, preset = {}, onSaved = null) {
-  c = { category: "arzt", ...preset, ...c };
+  c = { category: "", ...preset, ...c };
+  const catShown = CCAT_SHORT[c.category] || c.category || "";
   const { sh, close } = openSheet(`<h2>${c.id ? "Kontakt bearbeiten" : "Neuer Kontakt"}</h2>
     <form id="cfm" class="form" novalidate>
-      <label class="f">Art</label>
-      <div class="seg small wrap" id="cf-cat">${CORDER.map((k) => `<button type="button" data-cat="${k}" class="${c.category === k ? "on" : ""}">${CCAT_SHORT[k]}</button>`).join("")}</div>
-      <input type="hidden" name="category" value="${c.category}">
+      <label class="f" for="cf-cat">Bezeichnung</label>
+      <input class="inp" id="cf-cat" name="category" maxlength="40" list="cf-cats" value="${esc(catShown)}" placeholder="z. B. Nachbarschaft">
+      <datalist id="cf-cats">${["Praxis", "Apotheke", "Pflegedienst", "Familie", "Nachbarschaft"].map((s) => `<option value="${esc(s)}">`).join("")}</datalist>
       <label class="f" for="cf-name">Name</label><input class="inp" id="cf-name" name="name" required maxlength="80" value="${esc(c.name || "")}" placeholder="z. B. Dr. Weber" autocomplete="off">
       <label class="f" for="cf-org">Praxis / Firma (optional)</label><input class="inp" id="cf-org" name="org" maxlength="120" value="${esc(c.org || "")}" placeholder="z. B. Hausarztpraxis am Markt" autocomplete="off">
       <label class="f" for="cf-ph">Telefon</label><input class="inp" id="cf-ph" name="phone" type="tel" inputmode="tel" maxlength="40" value="${esc(c.phone || "")}" placeholder="z. B. 0221 123456" autocomplete="off">
@@ -2236,7 +2341,7 @@ function contactForm(c = {}, preset = {}, onSaved = null) {
 // ---------- Seiten ----------
 // ---------- Übergabe: Care-Profil, Kurz-Einträge, „Ich bin jetzt da“, Protokoll ----------
 const curHandoff = (sid) => { const hs = activeCare(sid); return hs.find((h) => h.taken_by === S.uid) || hs[0]; };
-const careOf = (sid, hours = 24) => (S.D.care || []).filter((c) => c.senior_id === sid && Date.now() - new Date(c.created_at).getTime() < hours * 3600e3);
+const careOf = (sid, hours = 24) => (S.D.care || []).filter((c) => c.senior_id === sid && Date.now() - new Date(c.created_at).getTime() < hours * 3600e3).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
 const since = (iso) => `${isoDay(iso) === today() ? "" : dayLabel(isoDay(iso)) + ", "}${hm(iso)} Uhr`;
 function careRow(e, { withSenior } = {}) {
   const k = careK(e.kind);
@@ -2247,7 +2352,8 @@ function careList(sid, hours = 24, max = 8) {
   const es = careOf(sid, hours).slice(0, max);
   return es.length ? `<ul class="care-list">${es.map((e) => careRow(e)).join("")}</ul>` : `<p class="muted small">In den letzten ${hours} Std. noch nichts notiert.</p>`;
 }
-const quickChips = (sid) => `<div class="qchips" role="group" aria-label="Kurz notieren">${Object.entries(CARE).map(([k, v]) => `<button class="qchip ${v.imp ? "imp" : ""}" data-care="${k}" data-sid="${sid}"><span aria-hidden="true">${v.e}</span>${v.n}</button>`).join("")}</div>`;
+const QUICK = [["visit", "☕", "Besuch"], ["errand", "✅", "Erledigt"], ["special", "📌", "Besonderes"]];
+const quickChips = (sid) => `<div class="qchips" role="group" aria-label="Kurz notieren">${QUICK.map(([k, e, n]) => `<button class="qchip" data-care="${k}" data-sid="${sid}"><span aria-hidden="true">${e}</span>${n}</button>`).join("")}</div>`;
 function lastStatus(sid) {
   const es = careOf(sid, 24);
   if (!es.length) { const e = (S.D.care || []).find((c) => c.senior_id === sid); return e ? `${careK(e.kind).e || ""} ${careK(e.kind).n || ""}${e.note ? " – " + esc(e.note) : ""} <small class="muted">(${since(e.created_at)})</small>` : ""; }
@@ -2255,11 +2361,17 @@ function lastStatus(sid) {
   for (const e of es) if (!seen.has(e.kind)) { seen.add(e.kind); parts.push(`${careK(e.kind).e || ""} ${careK(e.kind).n || e.kind}`); }
   return parts.slice(0, 4).join(" · ") + ` <small class="muted">(zuletzt ${since(es[0].created_at)})</small>`;
 }
+function personNotes(s) {
+  const all = (S.D.plans || []).filter((n) => !n.senior_id || n.senior_id === s.id);
+  const todayXs = notesOn(today(), (n) => !n.senior_id || n.senior_id === s.id);
+  return `<section><div class="sec-h">${h2i("note", "Heute")}</div><div class="list">${todayXs.map((x) => noteRow(x)).join("") || `<p class="muted small">Heute keine Notiz.</p>`}</div></section>
+    <section><div class="sec-h">${h2i("note", "Alle")}</div><div class="card list-card">${all.map(noteCard).join("") || `<p class="muted small pad">Noch keine Notiz.</p>`}</div>
+    <button class="btn block" data-act="new-note" data-sid="${s.id}">Notiz anlegen</button></section>`;
+}
 function profileCard(s) {
-  const idl = [s.birthdate ? `geb. ${fmtDate(s.birthdate)}${ageOf(s.birthdate) != null ? ` (${ageOf(s.birthdate)} Jahre)` : ""}` : "", s.blood_type ? `Blutgruppe ${s.blood_type}` : ""].filter(Boolean).join(" · ");
-  const rows = [["info", "Person", idl], ["allergy", "Allergien", s.allergies, "alert"], ["hint", "Diagnosen / Hinweise", s.diagnoses], ["mob", "Mobilität", s.mobility], ["like", "Mag", s.likes], ["dislike", "Mag nicht", s.dislikes], ["note", "Patientenverfügung / Vollmacht", s.directive], ["hint", "Wichtige Hinweise", s.info]];
+  const rows = [["mob", "Mobilität", s.mobility], ["like", "Mag", s.likes], ["dislike", "Mag nicht", s.dislikes], ["hint", "Wichtige Hinweise", s.info]];
   const has = rows.some((r) => r[2]);
-  return `<div class="card profile">${has ? `<dl>${rows.filter((r) => r[2]).map(([e, l, v, c]) => `<div class="pr ${c || ""}"><dt>${sico(e, "xs")}${l}</dt><dd class="pre">${esc(v)}</dd></div>`).join("")}</dl>` : `<p class="muted small">Noch kein Profil – trage Allergien, Mobilität und Vorlieben ein, damit Einspringende Bescheid wissen.</p>`}
+  return `<div class="card profile">${has ? `<dl>${rows.filter((r) => r[2]).map(([e, l, v, c]) => `<div class="pr ${c || ""}"><dt>${sico(e, "xs")}${l}</dt><dd class="pre">${esc(v)}</dd></div>`).join("")}</dl>` : `<p class="muted small">Noch kein Profil – trage Mobilität und Vorlieben ein, damit Einspringende Bescheid wissen.</p>`}
     <div class="pr-f">${s.profile_updated_at ? `<small class="muted">Aktualisiert von ${esc(nm(s.profile_updated_by))} · ${rel(s.profile_updated_at)}</small>` : "<span></span>"}<button class="link small" data-act="edit-profile" data-id="${s.id}">Bearbeiten</button></div></div>`;
 }
 function respLine(sid) {
@@ -2287,7 +2399,7 @@ function careSheet(kind, sid) {
     ${kind === "med" ? `${open.length ? `<p class="small"><b>Aus dem Medikamentenplan abhaken:</b></p><div class="list">${open.map((x) => doseRow(x, { noSenior: true })).join("")}</div><p class="muted small">Oder ein anderes Medikament (z. B. Bedarf) kurz notieren:</p>` : `<p class="muted small">Alle geplanten Medikamente sind abgehakt. Hier kannst du z. B. ein Bedarfsmedikament notieren.</p>`}` : ""}
     <form id="cf" class="form">
       <label class="f" for="cf-n">${kind === "special" ? "Was ist heute besonders?" : kind === "med" ? "Welches Medikament?" : "Kurze Notiz (optional)"}</label>
-      <input class="inp" id="cf-n" name="note" maxlength="280" ${kind === "special" || kind === "med" ? "required" : ""} placeholder="${kind === "special" ? "z. B. Knie geschwollen, Arzt anrufen" : kind === "med" ? "z. B. 1 Ibuprofen 400 mg gegen Knieschmerz" : "z. B. Haferbrei, halbe Portion"}">
+      <input class="inp" id="cf-n" name="note" maxlength="280" ${kind === "special" || kind === "med" ? "required" : ""} placeholder="${kind === "special" ? "z. B. Schlüssel liegt beim Nachbarn" : kind === "med" ? "Kurz notieren" : "z. B. war zum Kaffee da"}">
       ${doerSeg(sid)}
       <p class="muted small">${k.imp ? "Steht im Tagebuch – die Familie bekommt zusätzlich einen Hinweis (je nach Einstellung)." : "Erscheint im Tagebuch."}</p>
       <div class="btns"><button class="btn" type="submit">Jetzt notieren</button><button type="button" class="btn ghost" data-close>Abbrechen</button></div></form>`);
@@ -2302,10 +2414,11 @@ function careSheet(kind, sid) {
 }
 function handoffSheet(sid, end) {
   const s = senior(sid), ds = nextDoses(sid), tt = todayTasksOf(sid), cur = curHandoff(sid);
-  const sum = [tt.length ? `<li><b>${tt.length}</b> ${tt.length === 1 ? "Aufgabe" : "Aufgaben"} heute offen</li>` : "", ds.length ? `<li><b>${ds.length}</b> ${ds.length === 1 ? "Medikament" : "Medikamente"} noch nicht gegeben${ds.some((x) => x.status === "missed") ? ` <b class="danger-t">(verpasst!)</b>` : ""}</li>` : ""].join("");
+  const ns = notesOn(today(), (x) => x.senior_id === sid && !x.done);
+  const sum = [tt.length ? `<li><b>${tt.length}</b> ${tt.length === 1 ? "Aufgabe" : "Aufgaben"} heute offen</li>` : "", ns.length ? `<li><b>${ns.length}</b> ${ns.length === 1 ? "Notiz" : "Notizen"} noch offen</li>` : ""].join("");
   const { sh, close } = openSheet(end
     ? `<h2>Ich gehe</h2><p class="muted">Du bist seit ${since(cur.created_at)} bei ${esc(s.name)}.</p>${sum ? `<ul class="ho-sum">${sum}</ul>` : `<p>✓ Gerade ist nichts offen.</p>`}
-      <form id="hf" class="form"><label class="f" for="hf-n">Was soll der/die Nächste wissen? (optional)</label><textarea class="inp" id="hf-n" name="note" rows="3" maxlength="500" placeholder="z. B. Hat um 15 Uhr gegessen, Tabletten für abends liegen bereit"></textarea>
+      <form id="hf" class="form"><label class="f" for="hf-n">Was soll der/die Nächste wissen? (optional)</label><textarea class="inp" id="hf-n" name="note" rows="3" maxlength="500" placeholder="z. B. Schlüssel liegt beim Nachbarn"></textarea>
       <div class="btns"><button type="button" class="btn ghost" data-close>Abbrechen</button><button class="btn" type="submit">Ich gehe</button></div></form>`
     : `<h2>Ich bin jetzt bei ${esc(s.name)}</h2><p class="muted">Die Familie sieht, dass du da bist${cur && cur.taken_by !== S.uid ? ` – <b>${esc(nmPlain(cur.taken_by))}</b> ist auch eingetragen, ihr könnt beide da sein` : ""}. Danach kannst du abhaken. Um Mitternacht endet es automatisch.</p>${sum ? `<ul class="ho-sum">${sum}</ul>` : `<p>✓ Gerade ist nichts offen.</p>`}
       <form id="hf" class="form"><label class="f" for="hf-n">Kurze Notiz (optional)</label><input class="inp" id="hf-n" name="note" maxlength="500" placeholder="z. B. Bleibe bis 18 Uhr">
@@ -2318,17 +2431,12 @@ function handoffSheet(sid, end) {
 }
 function profileForm(s) {
   const F = (id, n, l, ph, max = 500, rows = 2) => `<label class="f" for="pf-${id}">${l}</label><textarea class="inp" id="pf-${id}" name="${n}" rows="${rows}" maxlength="${max}" placeholder="${ph}">${esc(s[n] || "")}</textarea>`;
-  const { sh, close } = openSheet(`<h2>Care-Profil: ${esc(s.name)}</h2>
+  const { sh, close } = openSheet(`<h2>Profil: ${esc(s.name)}</h2>
     <form id="pf" class="form">
-      <div class="grid2"><div><label class="f" for="pf-b">Geburtsdatum</label><input class="inp" type="date" id="pf-b" name="birthdate" min="1900-01-01" max="${today()}" value="${esc(s.birthdate || "")}"></div>
-        <div><label class="f" for="pf-bt">Blutgruppe</label><select class="inp" id="pf-bt" name="blood_type">${opt("", "Unbekannt", !s.blood_type)}${BLOOD.map((b) => opt(b, b, s.blood_type === b)).join("")}</select></div></div>
-      ${F("a", "allergies", "⚠️ Allergien / Unverträglichkeiten", "z. B. Penicillin, Nüsse")}
-      ${F("dg", "diagnoses", "🩺 Wichtige Diagnosen / Hinweise für den Notfall", "z. B. Diabetes Typ 2, Vorhofflimmern (Blutverdünner), Herzschrittmacher", 800, 3)}
-      ${F("m", "mobility", "🦯 Mobilität", "z. B. Rollator, Treppe nur mit Hilfe")}
-      ${F("l", "likes", "💚 Mag", "z. B. Tee am Morgen, Schlager, Spaziergang")}
-      ${F("d", "dislikes", "🚫 Mag nicht", "z. B. Kaffee, laute Musik")}
-      ${F("v", "directive", "📄 Patientenverfügung / Vollmacht (optional)", "z. B. Liegt im blauen Ordner im Wohnzimmer · Vorsorgevollmacht: Sascha", 300)}
-      <p class="muted small">Die aktuellen Medikamente und Ärzte kommen automatisch aus dem Medikamentenplan und den Kontakten.</p>
+      ${F("m", "mobility", "Mobilität", "z. B. Rollator, Treppe nur mit Hilfe")}
+      ${F("l", "likes", "Mag", "z. B. Tee am Morgen, Schlager, Spaziergang")}
+      ${F("d", "dislikes", "Mag nicht", "z. B. Kaffee, laute Musik")}
+      <p class="fh">Trag hier keine Gesundheitsdaten ein.</p>
       <div class="btns"><button type="button" class="btn ghost" data-close>Abbrechen</button><button class="btn" type="submit">Speichern</button></div></form>`);
   $("#pf", sh).onsubmit = async (e) => { e.preventDefault(); const r = await busy(e.target.querySelector("[type=submit]"), () => call("profile_save", { id: s.id, ...fd(e.target) })).catch(() => null); if (r) { close(); toast("Profil gespeichert"); await reload(); } };
 }
@@ -2397,6 +2505,7 @@ function calMarks(forS, from, to) {
   const marks = {}, add = (d, k, sid) => { if (!d || d < from || d > to) return; const m = (marks[d] ||= []); if (m.length < 4 && !m.some((x) => x.k === k && x.s === (sid || ""))) m.push({ k, s: sid || "" }); };
   for (const a of S.D.appts) if (forS(a)) add(isoDay(a.starts_at), "a", a.senior_id);
   for (const x of S.D.tasks) if (forS(x) && x.status !== "done") add(x.due_date, "t", x.senior_id);
+  for (let d = from; d && d <= to; d = addDays(d, 1)) for (const x of notesOn(d, forS)) add(d, "n", x.n.senior_id);
   return marks;
 }
 const dotCol = (sid) => (sid && senior(sid) ? sCol(sid) : "#8A9497");
@@ -2416,7 +2525,7 @@ function calTile(forS, live) {
     cells += `<button class="md ${out ? "out" : ""} ${d === t ? "today" : ""} ${d === sel ? "on" : ""}" data-cday="${d}" aria-pressed="${d === sel}" aria-label="${esc(parseD(d).toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" }))}${m.length ? " – Einträge" : ""}"><b>${parseD(d).getDate()}</b><span class="dots">${m.map((x) => `<i class="${x.k}" style="--c:${dotCol(x.s)}"></i>`).join("")}</span></button>`;
   }
   const ppl = S.D.seniors.filter((s) => forS({ senior_id: s.id }));
-  const legend = `<div class="mleg"><span><i class="a" style="--c:#5B6568"></i>Termin</span><span><i class="t" style="--c:#5B6568"></i>Aufgabe</span>${ppl.length > 1 ? ppl.map((s) => `<span><i class="a" style="--c:${sCol(s.id)}"></i>${esc(shortName(s))}</span>`).join("") : ""}</div>`;
+  const legend = `<div class="mleg"><span><i class="a" style="--c:#5B6568"></i>Termin</span><span><i class="t" style="--c:#5B6568"></i>Aufgabe</span><span><i class="n" style="--c:#0F6B63"></i>Notiz</span>${ppl.length > 1 ? ppl.map((s) => `<span><i class="a" style="--c:${sCol(s.id)}"></i>${esc(shortName(s))}</span>`).join("") : ""}</div>`;
   const da = S.D.appts.filter((a) => forS(a) && isoDay(a.starts_at) === sel).sort((a, b) => a.starts_at.localeCompare(b.starts_at));
   const dtk = S.D.tasks.filter((x) => forS(x) && x.due_date === sel).sort((a, b) => (a.status === "done") - (b.status === "done") || sortTasks(a, b));
   const row = (tm, title, sid, kind, attr, done) => `<${live ? `button type="button" ${attr}` : "div"} class="dl-r ${done ? "done" : ""}"><span class="tm">${tm}</span>${sico(kind, "xs")}<span class="tt">${esc(title)}</span>${sid && senior(sid) ? `<i class="pd" style="background:${sCol(sid)}" title="${esc(senior(sid).name)}"></i>` : ""}</${live ? "button" : "div"}>`;
@@ -2424,13 +2533,13 @@ function calTile(forS, live) {
   return `<div class="card calo" id="calo"><div class="calo-h">${sico("appt")}<b>${fd0.toLocaleDateString("de-DE", { month: "long", year: "numeric" })}</b>
       <span class="calo-n"><button class="ib" data-cm="-1" aria-label="Voriger Monat">${ICON.chev}</button><button class="ib" data-cm="1" aria-label="Nächster Monat">${ICON.chev}</button><button class="ib up" id="calt" aria-expanded="true" aria-label="Kalender schließen">${ICON.chev}</button></span></div>
     <div class="mgrid">${cells}</div>${legend}
-    <div class="dayl"><h3>${esc(lbl)}</h3>${da.map((a) => row(hm(a.starts_at), a.title, a.senior_id, "appt", `data-appt="${a.id}"`, false)).join("")}${dtk.map((x) => row(x.due_time ? x.due_time.slice(0, 5) : "", x.title, x.senior_id, "task", `data-task="${x.id}"`, x.status === "done")).join("")}
-      ${!da.length && !dtk.length ? `<p class="muted small">Nichts eingetragen.</p>` : ""}${!live ? `<p class="dl-n">${EYE}Nur Übersicht</p>` : ""}</div></div>`;
+    <div class="dayl"><h3>${esc(lbl)}</h3>${da.map((a) => row(hm(a.starts_at), a.title, a.senior_id, "appt", `data-appt="${a.id}"`, false)).join("")}${notesOn(sel, forS).map((x) => row(x.slot || "", x.n.title, x.n.senior_id, "note", `data-note="${x.n.id}"`, !!x.done)).join("")}${dtk.map((x) => row(x.due_time ? x.due_time.slice(0, 5) : "", x.title, x.senior_id, "task", `data-task="${x.id}"`, x.status === "done")).join("")}
+      ${!da.length && !dtk.length && !notesOn(sel, forS).length ? `<p class="muted small">Nichts eingetragen.</p>` : ""}${!live ? `<p class="dl-n">${EYE}Nur Übersicht</p>` : ""}</div></div>`;
 }
 // ---- Übersicht: Spalte je Person (nichts anklickbar) ----
 function ovCol(s) {
   const t = today(), forS = (x) => x.senior_id === s.id, ap = todayAppts(forS), ts = todayTasks(forS);
-  const ds = medDoses(t, s.id), st = medStats(ds), nx = openDoses(ds)[0], age = ageOf(s.birthdate);
+  const age = null;
   const others = activeCare(s.id).filter((h) => h.taken_by !== S.uid), now = Date.now();
   const cw = carerNow(s.id), cn = !cw && carerNext(s.id);
   const carerL = cw ? `<p class="ocare carer-now">${carerIco()}<span><b>${esc(cw.c.name)}</b> ist da · bis ${hmMs(cw.e)}</span></p>`
@@ -2439,16 +2548,15 @@ function ovCol(s) {
   const ro = (tm, title, sub) => `<div class="ro"><span class="tm">${tm || ""}</span><div class="tt">${esc(title)}</div>${pills(sub)}</div>`;
   const apH = ap.map((a) => { const past = new Date(a.ends_at || a.starts_at).getTime() < now; return ro(hm(a.starts_at), a.title, [past ? `<span class="wm wm-ok">vorbei</span>` : "", whoMini(a)].filter(Boolean).join("")); }).join("");
   const tsH = ts.map((x) => ro(x.due_time ? x.due_time.slice(0, 5) : "", x.title, [x.due_date && x.due_date < t ? `<span class="wm wm-late">überfällig</span>` : "", whoMini(x)].filter(Boolean).join(""))).join("");
-  const medLine = !ds.length ? "" : st.given === st.total ? `${st.given} von ${st.total} · Alle gegeben` : nx?.status === "missed" ? `${st.given} von ${st.total} · Verpasst: ${nx.slot}` : `${st.given} von ${st.total} · Nächste ${nx?.slot || ""}`;
-  const med = ds.length ? `<div class="omed ${st.missed ? "missed" : ""}"><div class="omh">${calmRing(st.given, st.total, 52, 5, "ov" + s.id)}<p><b>Medikamente</b><span>${medLine}</span></p></div>
-      <ul class="oml">${ds.map((x) => `<li class="${x.status}"><span class="t">${x.slot}</span><span class="mn">${esc(x.med.name)}</span>${x.status === "given" ? `<span class="ok">${ICON.check}</span>` : ""}</li>`).join("")}</ul></div>` : "";
+  const ns = notesOn(t, (x) => x.senior_id === s.id);
+  const notes = ns.length ? `<h3 class="ocs n">Notizen</h3><div class="list">${ns.map((x) => noteRow(x)).join("")}</div>` : "";
   const addr = s.address ? hhLabel(s.address) : "";
   return `<article class="ocol ${s.on ? "on" : ""}" data-col="${s.id}" style="--pc:${sTone(s).c};--ps:${sTone(s).s}" aria-label="${esc(s.name)} – Übersicht">
     <div class="oph">${sAva(s, "md")}<b>${esc(s.name)}</b>${addr ? `<span class="oaddr">${esc(addr)}</span>` : age != null ? `<span class="oaddr">${age} J.</span>` : ""}</div>
     ${others.length ? `<p class="ocare">${others.slice(0, 2).map((h) => ava(h.taken_by, "xs")).join("")}<span><b>${esc(joinDe(others.map((h) => nmPlain(h.taken_by))))}</b> ${others.length === 1 ? "kümmert sich gerade" : "kümmern sich gerade"}</span></p>` : ""}${carerL}
     ${ap.length ? `<h3 class="ocs a">${ICON.cal}Termine heute</h3>${apH}` : ""}
     ${ts.length ? `<h3 class="ocs t">${ICON.tasks || ICON.check}Aufgaben</h3>${tsH}` : ""}
-    ${med}
+    ${notes}
     <button class="otake" data-ctake="${s.id}">${ICON.handoff}<span>Ich bin jetzt bei ${esc(s.name)}</span></button></article>`;
 }
 function homeOverview() {
@@ -2463,7 +2571,7 @@ function homeOverview() {
   const hhBtn = ppl.length > 1 ? `<button class="hhtake" data-ctake="${ppl.map((p) => p.id).join(",")}">${ICON.home}<span>Ich bin jetzt bei ${esc(joinDe(ppl.map((p) => p.name)))}</span></button>` : "";
   let hereHint = false; try { hereHint = localStorage.getItem("pf-here-hint") !== "1"; } catch {}
   return `${tabs}${chips}<div class="ocols n${Math.min(ppl.length, 3)}" id="ocols">${ppl.map((p) => ovCol({ ...p, on: p.id === pick })).join("")}</div>
-    ${hhBtn}${hereHint ? `<p class="onote">Die Familie sieht, wer gerade da ist. Danach kannst du Termine, Aufgaben und Medikamente abhaken.</p>` : ""}${general}
+    ${hhBtn}${hereHint ? `<p class="onote">Die Familie sieht, wer gerade da ist. Danach kannst du Termine, Aufgaben und Notizen abhaken.</p>` : ""}${general}
     ${admin ? `<button class="addp" data-act="add-senior">${ICON.plus}Person hinzufügen</button>` : ""}`;
 }
 // ---- Übernommen: nur die eigene(n) Person(en), alles abhakbar ----
@@ -2475,7 +2583,7 @@ function homeFocus(mine) {
   const others = [...new Set(sids.flatMap((sid) => activeCare(sid).filter((h) => h.taken_by !== S.uid).map((h) => h.taken_by)))];
   const ap = todayAppts(forS).filter(mineOk), ts = todayTasks(forS).filter(mineOk);
   const doneT = S.D.tasks.filter((x) => forS(x) && mineOk(x) && x.status === "done" && x.completed_at && isoDay(x.completed_at) === t);
-  const ds = sids.flatMap((sid) => medDoses(t, sid)).sort((a, b) => a.slot.localeCompare(b.slot)), st = medStats(ds), nx = openDoses(ds)[0];
+  const ns = sids.flatMap((sid) => notesOn(t, (x) => x.senior_id === sid));
   const cnt = (k) => [...todayAppts(forS), ...todayTasks(forS)].filter((x) => (k === "mine" ? x.assignee_id === S.uid : !x.assignee_id)).length;
   const showWho = (S.D.members || []).length > 1;
   const fchips = showWho ? `<div class="chips fchips" role="group" aria-label="Filtern: wer ist zuständig?">${[["mine", "Für mich"], ["free", "Offen"], ["open", "Alle"]].map(([k, l]) => { const n = k === "open" ? 0 : cnt(k); return `<button class="chip f-${k} ${f === k ? "on" : ""}" data-tf="${k}" aria-pressed="${f === k}">${k === "mine" ? ava(S.uid, "xs") : k === "free" ? '<i class="odot" aria-hidden="true"></i>' : ""}${l}${n ? ` <span class="cn">${n}</span>` : ""}</button>`; }).join("")}</div>` : "";
@@ -2483,20 +2591,13 @@ function homeFocus(mine) {
   const names = joinDe(ppl.map((p) => p.name));
   // Pflegedienst laut Einsatzplan gerade da (oder heute noch erwartet) – automatisch, parallel zur eigenen Übernahme
   const carerL = ppl.map((p) => { const w = carerNow(p.id), n = !w && carerNext(p.id); return w ? `<p class="cb-carer now">${carerIco()}<span><b>${esc(w.c.name)}</b> ist ${ppl.length > 1 ? "bei " + esc(shortName(p)) + " " : ""}da · bis ${hmMs(w.e)}</span></p>` : n ? `<p class="cb-carer">${carerIco()}<span>${esc(n.c.name)} kommt ${ppl.length > 1 ? "zu " + esc(shortName(p)) + " " : ""}heute um ${hmMs(n.s)}</span></p>` : ""; }).join("");
-  // Medikamente: standardmäßig eingeklappt (Ring + Kurztext); eine gerade fällige/überfällige Einnahme steht direkt darunter
-  const medOpen = foldOpen("med"), dueNow = ds.filter((x) => x.status !== "given" && x.sched <= Date.now()).sort((a, b) => (a.status === "missed" ? 0 : 1) - (b.status === "missed" ? 0 : 1) || a.sched - b.sched)[0];
-  const restDs = ds.filter((x) => x !== dueNow);
-  const medTxt = nx ? `${nx.status === "missed" ? "Verpasst" : nx.sched <= Date.now() ? "Fällig" : "Nächste"}: ${esc(nx.med.name)} ${nx.slot}` : "Alles für heute erledigt ✓";
   return `<div class="carebar" id="carebar"><span class="cb-av">${ppl.slice(0, 3).map((p) => sAva(p, "md")).join("")}</span>
       <div class="cb-t"><b>Du bist bei ${esc(names)}</b><small>seit ${hm(since)} Uhr · ${others.length ? `${esc(joinDe(others.map(nmPlain)))} auch` : "die Familie sieht das"}</small></div>
       <button class="cb-give" id="care-give">Ich gehe</button></div>${carerL}
     ${fchips}
     <div class="card blk"><h3 class="bh a">${ICON.cal}Termine heute <span class="muted">${ap.length || ""}</span></h3><div class="list">${ap.map(apptRow).join("") || `<p class="muted small bempty">Heute keine Termine${f !== "open" ? " in diesem Filter" : ""}.</p>`}</div></div>
     <div class="card blk"><h3 class="bh t">${ICON.tasks || ICON.check}Aufgaben <span class="muted">${ts.length || ""}</span></h3><div class="list">${ts.map((x) => taskRow(x, { noSenior: ppl.length < 2 })).join("")}${f !== "free" ? doneT.map((x) => taskRow(x, { noSenior: ppl.length < 2 })).join("") : ""}${!ts.length && !doneT.length ? `<p class="muted small bempty">Für heute nichts offen. 🌿</p>` : ""}</div></div>
-    ${ds.length ? `<div class="card blk medblk foldc ${medOpen ? "open" : ""}"><h3 class="bh m">${ICON.pill}Medikamente</h3>
-      <button type="button" class="mbig mtog" data-fold="med" aria-expanded="${medOpen}" aria-controls="med-fold">${calmRing(st.given, st.total, 72, 8, "fm")}<p><b>${st.given} von ${st.total} gegeben</b>${medTxt}</p><span class="fchev" aria-hidden="true">${ICON.chev}</span><span class="vhide">${medOpen ? "Liste einklappen" : "Alle Einnahmen zeigen"}</span></button>
-      ${dueNow ? `<div class="list mdue">${doseRow(dueNow, { noSenior: ppl.length < 2 })}</div>` : ""}
-      ${restDs.length ? `<div class="fold" id="med-fold" ${medOpen ? "" : "inert"}><div class="fold-in"><div class="list">${restDs.map((x) => doseRow(x, { noSenior: ppl.length < 2 })).join("")}</div></div></div>` : ""}</div>` : ""}
+    ${ns.length ? `<div class="card blk"><h3 class="bh n">${ICON.note}Notizen <span class="muted">${ns.length}</span></h3><div class="list">${ns.map((x) => noteRow(x)).join("")}</div></div>` : ""}
     <section class="plan-s" id="plan-s" aria-label="Demnächst und erledigt">${planBody({ forS, home: true })}</section>
     <div class="plinks">${ppl.map((p) => `<a class="plink card" href="#/person/${p.id}">${sAva(p, "sm")}<span><b>${esc(p.name)}</b><small>Profil und kurz notieren</small></span>${ICON.chev}</a>`).join("")}</div>
     ${hidden.length ? `<p class="hidn"><span class="avs">${hidden.slice(0, 4).map((p) => sAva(p, "xxs")).join("")}</span><span>${esc(joinDe(hidden.map(shortName)))} ${hidden.length === 1 ? "ist" : "sind"} ausgeblendet und ${hidden.length === 1 ? "kommt" : "kommen"} zurück, wenn du auf „Ich gehe“ tippst.</span></p>` : ""}`;
@@ -2504,14 +2605,14 @@ function homeFocus(mine) {
 function startList() {
   if (!S.D.seniors.length) return "";
   try { if (localStorage.getItem("pf-start-" + S.fid) === "1") return ""; } catch { return ""; }
-  const doc = (S.D.contacts || []).some((c) => c.category === "arzt" || c.category === "facharzt");
-  const med = (S.D.meds || []).length > 0;
+  const doc = (S.D.contacts || []).length > 0;
+  const noted = (S.D.plans || []).length > 0;
   const fam = (S.D.members || []).length > 1;
-  if (doc && med && fam) return "";
+  if (doc && noted && fam) return "";
   const row = (ok, label, act) => `<li class="${ok ? "done" : ""}"><span class="mk" aria-hidden="true">${ok ? "✓" : ""}</span><button type="button" data-act="${act}" ${ok ? "disabled" : ""}>${label}</button></li>`;
   return `<section class="startlist card" id="startlist"><div class="sec-h"><h2>Zum Start</h2><button type="button" class="link" id="start-hide">Ausblenden</button></div>
     <p>Drei Dinge, die den Alltag leichter machen. Erledigtes ist abgehakt.</p>
-    <ul>${row(doc, "Hausarzt oder Kontakt anlegen", "new-contact")}${row(med, "Medikamente eintragen", "new-med-any")}${row(fam, "Familie einladen", "invite")}</ul></section>`;
+    <ul>${row(doc, "Einen Kontakt anlegen", "new-contact")}${row(noted, "Eine Notiz anlegen", "new-note")}${row(fam, "Familie einladen", "invite")}</ul></section>`;
 }
 function pageHome() {
   const useful = (S.D.members || []).length > 1 || (S.D.tasks || []).some((t) => t.assignee_id === S.uid) || (S.D.appts || []).some((a) => a.assignee_id === S.uid);
@@ -2521,8 +2622,8 @@ function pageHome() {
   const forS = live ? (x) => !x.senior_id || set.has(x.senior_id) : () => true;
   return `<div class="home ${live ? "focus" : "ov"}">${calTile(forS, live)}
     ${startList()}
-    ${consentHint() ? `<div class="banner consent" data-consent-hint><span>🤝 Kurz bestätigen: Sind ${esc(joinDe(noConsent().map(shortName)))} einverstanden, dass ihre Gesundheitsdaten hier für die Familie gespeichert werden?</span><div class="row"><button class="btn small" data-act="consent">Bestätigen</button><button class="link small" id="consent-later">Später</button></div></div>` : ""}
-    ${!S.D.seniors.length ? `<div class="card empty">${sico("care", "lg c")}<h3>Für wen sorgt ihr?</h3><p class="muted">Lege die erste Person an, um Aufgaben, Termine und Medikamente zuzuordnen.</p><button class="btn" data-act="add-senior">Person anlegen</button></div>
+    ${consentHint() ? `<div class="banner consent" data-consent-hint><span>🤝 Kurz bestätigen: Sind ${esc(joinDe(noConsent().map(shortName)))} einverstanden, dass wir hier Notizen für sie führen?</span><div class="row"><button class="btn small" data-act="consent">Bestätigen</button><button class="link small" id="consent-later">Später</button></div></div>` : ""}
+    ${!S.D.seniors.length ? `<div class="card empty">${sico("care", "lg c")}<h3>Für wen sorgt ihr?</h3><p class="muted">Lege die erste Person an, um Aufgaben, Termine und Notizen zuzuordnen.</p><button class="btn" data-act="add-senior">Person anlegen</button></div>
       <section class="plan-s" id="plan-s" aria-label="Plan: Aufgaben und Termine">${planBody()}</section>`
       : live ? homeFocus(mine) : homeOverview()}
     ${pushBox}</div>`;
@@ -2575,6 +2676,7 @@ function weekStrip(forS) {
   const add = (d, k, sid) => { if (!d) return; const m = (marks[d] ||= []); if (m.length < 3 && !m.some((x) => x.k === k && x.s === (sid || ""))) m.push({ k, s: sid || "" }); };
   for (const a of S.D.appts) if (forS(a)) add(isoDay(a.starts_at), "a", a.senior_id);
   for (const x of openTasks()) if (forS(x)) add(x.due_date, "t", x.senior_id);
+  for (let i = 0; i < 42; i++) { const d = addDays(mon, i); for (const x of notesOn(d, forS)) add(d, "n", x.n.senior_id); }
   let pages = "";
   for (let w = 0; w < 6; w++) {
     let cells = "";
@@ -2636,37 +2738,34 @@ const emptyBox = (c, text, cls = "") => `<div class="card empty slim ${cls}"><p 
 function newSheet() {
   const pg = route().page;
   const { sh, close } = openSheet(`<h2>Neu anlegen</h2><div class="choices">
-    <button class="choice" data-new="appt">${sico("appt", "lg")}<b>Termin</b><small>Arzt, Pflege, Besuch …</small></button>
+    <button class="choice" data-new="appt">${sico("appt", "lg")}<b>Termin</b><small>Besuch, Erledigung, Sonstiges</small></button>
     <button class="choice" data-new="task">${sico("task", "lg")}<b>Aufgabe</b><small>Etwas, das jemand erledigen soll</small></button>
-    ${S.D.seniors.length ? `<button class="choice" data-new="med">${sico("med", "lg")}<b>Medikament</b><small>Mit festen Uhrzeiten und Erinnerung</small></button>` : ""}
-    ${S.D.seniors.length ? `<button class="choice" data-new="vital">${sico("vit", "lg")}<b>Wert messen</b><small>Blutdruck, Zucker, Gewicht, Temperatur …</small></button>` : ""}
-    <button class="choice" data-new="contact">${sico("contact", "lg")}<b>Kontakt</b><small>Arzt, Apotheke, Pflegedienst – mit Adresse und Telefon</small></button></div>`);
+    <button class="choice" data-new="note">${sico("note", "lg")}<b>Notiz</b><small>Mit Turnus, Farbe und Sichtbarkeit</small></button>
+    <button class="choice" data-new="contact">${sico("contact", "lg")}<b>Kontakt</b><small>Mit freier Bezeichnung, Adresse und Telefon</small></button></div>`);
   $$("[data-new]", sh).forEach((b) => (b.onclick = () => {
     close(); const k = b.dataset.new;
     const psid = pg === "person" && senior(route().id) ? route().id : visSen().length === 1 && focusIds() ? visSen()[0].id : null;
     const pd = pg === "home" && S.calOpen && S.calDay ? S.calDay : today();
     if (k === "task") taskForm({}, { senior_id: psid || (pg === "home" ? S.taskSenior : "") || null, due_date: pg === "home" ? pd : "" });
-    else if (k === "vital") vitalForm(null, { senior_id: psid || (pg === "werte" ? vSid() : pg === "home" ? S.taskSenior : "") || null });
+    else if (k === "note") noteForm({ senior_id: psid || null, start_date: pd });
     else if (k === "appt") apptForm({}, { senior_id: psid || null, day: pd });
     else if (k === "contact") contactForm({}, { senior_id: psid || null });
-    else medForm(null, psid ? { senior_id: psid } : {});
   }));
 }
 // ---------- Person: Übergabe, Medikamente, Profil und Verlauf an einem Ort ----------
-const PTABS = [["heute", "Heute", "appt"], ["medis", "Medikamente", "med"], ["profil", "Profil", "info"], ["verlauf", "Verlauf", "journal"]];
+const PTABS = [["heute", "Heute", "appt"], ["notizen", "Notizen", "note"], ["profil", "Profil", "info"], ["verlauf", "Verlauf", "journal"]];
 function pageSenior(id, sub) {
   const s = senior(id);
   if (!s) return `<div class="card empty"><p>Person nicht gefunden.</p><a class="btn" href="#/">Zur Übersicht</a></div>`;
   S.pTab ||= {};
   const tab = S.pTab[id] || "heute";
   const h = curHandoff(id), me = h?.taken_by === S.uid;
-  const body = tab === "medis" ? personMeds(s) : tab === "profil" ? personProfile(s) : tab === "verlauf" ? personLog(s) : personToday(s);
+  const body = tab === "notizen" || tab === "medis" ? personNotes(s) : tab === "profil" ? personProfile(s) : tab === "verlauf" ? personLog(s) : personToday(s);
   return `<a href="#/" class="back">${ICON.back} Heute</a>
     <section class="ho-head" style="--c:${sTone(s).c}">
       <div class="ph-row">${sAva(s, "lg", true)}<div class="ph-t"><h1>${esc(s.name)}</h1>${respLine(id)}</div><div class="ph-a"><button class="link small" data-act="edit-senior" data-id="${id}">Bearbeiten</button></div></div>
       ${me ? `<button class="btn block light" data-ho-end="${id}">Ich gehe</button>` : `<button class="btn block light" data-ho-take="${id}">Ich bin jetzt bei ${esc(s.name)}</button>`}
     </section>
-    ${s.allergies ? `<div class="banner alert" role="note"><b>⚠️ Allergien:</b> ${esc(s.allergies)}</div>` : ""}
     <div class="tabs" role="tablist" aria-label="Bereiche">${PTABS.map(([k, l, c]) => `<button role="tab" data-ptab="${k}" class="k-${c} ${tab === k ? "on" : ""}" aria-selected="${tab === k}">${ICON[CAT[c][0]]}${l}</button>`).join("")}</div>
     ${body}`;
 }
@@ -2676,8 +2775,7 @@ function personToday(s) {
   return `<section><div class="sec-h">${h2i("care", "Kurz notiert")}<span class="muted small">letzte 24 Std.</span></div>
       <div class="card">${care.length ? `<ul class="care-list">${care.slice(0, 2).map((e) => careRow(e)).join("")}</ul>${care.length > 2 ? `<button class="link small" data-ptab="verlauf">Alle ${care.length} Einträge</button>` : ""}` : `<p class="muted small">Heute noch nichts notiert.</p>`}
       <p class="qlabel">Kurz notieren</p>${quickChips(id)}</div></section>
-    ${all.length ? medMini(id).replace('data-go="#/medikamente"', `data-ptab="medis"`) : ""}
-    ${vMini(id)}
+    ${notesOn(today(), (x) => x.senior_id === id).length ? `<section><div class="sec-h">${h2i("note", "Notizen heute")}</div><div class="list">${notesOn(today(), (x) => x.senior_id === id).map((x) => noteRow(x)).join("")}</div></section>` : ""}
     <section><div class="sec-h">${h2i("task", "Heute offen")}</div>
       <div class="list">${tt.length ? more(tt.map((t) => taskRow(t, { noSenior: true })), 4) : emptyBox("task", "Heute ist nichts mehr offen.")}</div></section>
     <section><div class="sec-h">${h2i("appt", "Nächster Termin")}</div><div class="list">${ap ? apptRow(ap) : `<p class="muted small">Kein Termin geplant.</p>`}</div>
@@ -2695,8 +2793,6 @@ function personProfile(s) {
   const notes = S.D.notes.filter((n) => n.senior_id === s.id && !n.task_id);
   return `<section><div class="sec-h">${h2i("info", "Wichtig zu wissen")}</div>${profileCard(s)}${consentLine(s)}</section>
     ${shiftSection(s)}
-    <section class="sos-links"><div class="sec-h"><h2 class="hi"><span class="sico k-vit">${ICON.report}</span><span>Arztbesuch</span></h2></div>
-      <div class="card list-card"><button class="link-row" data-act="report" data-sid="${s.id}"><span class="lr-ic">${ICON.report}</span><span><b>Arzt-Bericht als PDF</b><small>Eingetragene Werte, Medikamente und eure Fragen</small></span>${ICON.chev}</button></div></section>
     <section><div class="sec-h">${h2i("note", "Notizen")}</div><div class="card">${notesList(notes)}
       <form class="note-add" id="snote"><input class="inp" name="body" placeholder="z. B. Schlüssel liegt beim Nachbarn" maxlength="1000" required aria-label="Neue Notiz"><button class="btn" aria-label="Notiz speichern">${ICON.plus}</button></form></div></section>`;
 }
@@ -2751,15 +2847,6 @@ function jEvents(d, { sid = "", mem = "" } = {}) {
     const k = careK(e.kind);
     ev.push({ id: "c" + e.id, ts: e.created_at, cat: CARE_CAT[e.kind] || "mood", icon: k.e, ...jDoer(e, e.author_id), sid: e.senior_id, title: k.n, note: e.note, tone: k.imp ? "warn" : "", del: e.author_id === S.uid || isAdmin() ? e.id : null });
   }
-  const seenMissed = new Set();
-  for (const x of jAll("doses")) {
-    const m = medById(x.medication_id); if (!m) continue;
-    const name = m.name + (m.dosage ? " " + m.dosage : "");
-    if (x.given_at && inD(x.given_at)) ev.push({ id: "g" + x.id, ts: x.given_at, cat: "med", icon: "💊", ...jDoer(x, x.given_by), sid: m.senior_id, title: `${m.name} gegeben`, note: `${m.dosage ? m.dosage + " · " : ""}geplant ${x.slot} Uhr${x.day !== isoDay(x.given_at) ? " (Vortag)" : ""}${x.missed_notified_at ? " · nachträglich" : ""}`, tone: "ok" });
-    if (!x.given_at && x.day === d && x.missed_notified_at) { seenMissed.add(m.id + x.slot); ev.push({ id: "m" + x.id, ts: new Date(new Date(`${x.day}T${x.slot}:00`).getTime() + MED_GRACE_MIN * 60000).toISOString(), cat: "med", icon: "⏰", who: null, sid: m.senior_id, title: `${m.name} nicht gegeben`, note: `${name} · geplant ${x.slot} Uhr`, tone: "bad" }); }
-  }
-  if (d === today()) for (const x of medDoses(d)) if (x.status === "missed" && !x.dose?.missed_notified_at && !seenMissed.has(x.med.id + x.slot))
-    ev.push({ id: "m" + x.med.id + x.slot, ts: new Date(x.sched + MED_GRACE_MIN * 60000).toISOString(), cat: "med", icon: "⏰", who: null, sid: x.med.senior_id, title: `${x.med.name} nicht gegeben`, note: `geplant ${x.slot} Uhr`, tone: "bad" });
   for (const h of jAll("handoffs")) {
     const o = h.open_snapshot || {}, n = (o.tasks?.length || 0) + (o.meds?.length || 0);
     if (inD(h.created_at)) ev.push({ id: "t" + h.id, ts: h.created_at, cat: "handoff", icon: "🤝", who: h.taken_by, sid: h.senior_id, title: (h.taken_by === S.uid ? (h.from_user ? "kommst zu " : "bist bei ") : (h.from_user ? "kommt zu " : "ist bei ")) + (h.from_user ? nmPlain(h.from_user) : (senior(h.senior_id)?.name || "")), note: [h.note, n ? `Offen beim Kommen: ${n}` : ""].filter(Boolean).join(" · "), snap: o, start: true });
@@ -2773,7 +2860,6 @@ function jEvents(d, { sid = "", mem = "" } = {}) {
   }
   for (const t of jAll("tasks")) if (t.status === "done" && inD(t.completed_at)) ev.push({ id: "k" + t.id, ts: t.completed_at, cat: "task", icon: "✅", ...jDoer(t, t.completed_by), sid: t.senior_id, title: `${doerUid(t, t.completed_by) === S.uid && !isCarer(t) ? "hast" : "hat"} erledigt: ${t.title}`, note: "", tone: "ok" });
   for (const ap of jAll("appts")) if (inD(ap.starts_at)) ev.push({ id: "a" + ap.id, ts: ap.starts_at, cat: "appt", icon: KINDS[ap.kind]?.e || "📅", who: null, sid: ap.senior_id, title: ap.title, note: ap.location || "", appt: ap.id });
-  for (const v of jAll("vitals")) if (inD(v.measured_at)) ev.push({ id: "v" + v.id, ts: v.measured_at, cat: "vit", icon: "🩺", ...jDoer(v, v.created_by), sid: v.senior_id, title: `${VK[v.kind]?.n || "Wert"}: ${vText(v)}`, note: v.note || "", tone: "" });
   return ev.filter((e) => (!sid || e.sid === sid || (!e.sid && e.cat !== "med")) && inFocus(e.sid) && (!mem || e.who === mem)).sort((x, y) => x.ts.localeCompare(y.ts));
 }
 // „Wer war da?“ als 24-Stunden-Band: farbige Abschnitte je Mitglied
@@ -2789,17 +2875,15 @@ function jRibbon(d, sid, { label = true, compact = false } = {}) {
 }
 const ribScale = () => `<div class="rib-scale" aria-hidden="true"><span>0</span><span>6</span><span>12</span><span>18</span><span>24 Uhr</span></div>`;
 function jSummary(d, ev, sids) {
-  const given = ev.filter((e) => e.cat === "med" && e.tone === "ok").length, missed = ev.filter((e) => e.tone === "bad").length;
-  const notes = ev.filter((e) => e.id[0] === "c").length, done = ev.filter((e) => e.cat === "task").length, vits = ev.filter((e) => e.cat === "vit").length;
+  const notes = ev.filter((e) => e.id[0] === "c").length, done = ev.filter((e) => e.cat === "task").length;
   const per = new Map(); for (const e of ev) if (e.who) per.set(e.who, (per.get(e.who) || 0) + 1);
   const people = [...per.entries()].sort((a, b) => b[1] - a[1]);
   return `<section class="card jsum ${sids.length > 1 || multiSen() ? "lbl" : ""}">
     <div class="sec-h">${h2i("here", "Wer war da?")}</div>
     ${sids.map((sid) => jRibbon(d, sid, { label: sids.length > 1 || multiSen() })).join("")}${ribScale()}
     <div class="jstats">
-      <span class="js ${missed ? "bad" : given ? "ok" : ""}"><b>💊 ${given}</b> gegeben${missed ? ` · <b>${missed}</b> verpasst` : ""}</span>
       <span class="js"><b>📝 ${notes}</b> ${notes === 1 ? "Eintrag" : "Einträge"}</span>
-      <span class="js"><b>✅ ${done}</b> erledigt</span>${vits ? `<span class="js"><b>🩺 ${vits}</b> ${vits === 1 ? "Messwert" : "Messwerte"}</span>` : ""}</div>
+      <span class="js"><b>✅ ${done}</b> erledigt</span></div>
     ${people.length ? `<div class="jwho" aria-label="Aktivität je Mitglied">${people.map(([u, n]) => `<button class="jw ${jState().mem === u ? "on" : ""}" data-jmem="${u}" aria-pressed="${jState().mem === u}" style="--m:${memColor(u)}">${ava(u, "xs")}<span>${esc(u === S.uid ? "Du" : nmPlain(u).split(" ")[0])}</span><b>${n}</b></button>`).join("")}</div>` : ""}
   </section>`;
 }
@@ -2807,7 +2891,7 @@ function jItem(e, { showSen }) {
   const r = e.sid ? respAt(e.sid, new Date(e.ts).getTime()) : null;
   const who = e.carer ? `<b class="tl-who carer-tag" title="${esc(e.carer)}">${ICON.carer}<span>Pflegedienst</span></b>` : e.who ? `<b class="tl-who" style="--m:${memColor(e.who)}">${esc(e.who === S.uid ? "Du" : nmPlain(e.who))}</b>` : "";
   const ent = e.ent && (e.carer || e.ent !== e.who) ? `<span class="tl-ent">eingetragen von ${e.ent === S.uid ? "dir" : esc(nmPlain(e.ent))}</span>` : "";
-  const snap = e.snap && ((e.snap.tasks?.length || 0) + (e.snap.meds?.length || 0) || e.snap.appt) ? `<details class="tl-more"><summary>Was war offen?</summary>${e.snap.tasks?.length ? `<p><b>Aufgaben:</b> ${e.snap.tasks.map(esc).join(" · ")}</p>` : ""}${e.snap.meds?.length ? `<p><b>Medikamente:</b> ${e.snap.meds.map(esc).join(" · ")}</p>` : ""}${e.snap.appt ? `<p><b>Nächster Termin:</b> ${esc(e.snap.appt)}</p>` : ""}</details>` : "";
+  const snap = e.snap && ((e.snap.tasks?.length || 0) + (e.snap.meds?.length || 0) || e.snap.appt) ? `<details class="tl-more"><summary>Was war offen?</summary>${e.snap.tasks?.length ? `<p><b>Aufgaben:</b> ${e.snap.tasks.map(esc).join(" · ")}</p>` : ""}${e.snap.appt ? `<p><b>Nächster Termin:</b> ${esc(e.snap.appt)}</p>` : ""}</details>` : "";
   const title = e.cat === "handoff" || e.cat === "task" ? `${who} ${esc(e.title)}` : `${esc(e.title)}`;
   const by = e.cat === "handoff" || e.cat === "task" ? ent : e.who || e.carer ? `${who}${ent ? " " + ent : ""}` : e.tone === "bad" ? `<span class="muted">Automatisch erkannt</span>` : "";
   return `<li class="tl-i ${e.tone || ""} cat-${e.cat}" style="--r:${r ? memColor(r.taken_by) : "transparent"}">
@@ -2865,7 +2949,7 @@ function journalBody({ sid = "", embedded = false } = {}) {
 function pageJournal() {
   const J = jState();
   if (J.sen && (!senior(J.sen) || !inFocus(J.sen))) J.sen = "";
-  return `<div class="page-h"><h1>Tagebuch</h1><p class="muted small">Wer hat wann was gemacht – automatisch aus Einträgen, Medikamenten, Messwerten, Übergaben und Aufgaben.</p></div>
+  return `<div class="page-h"><h1>Tagebuch</h1><p class="muted small">Wer hat wann was gemacht – aus Einträgen, Übergaben und Aufgaben.</p></div>
     <div class="seg small jv" role="group" aria-label="Ansicht"><button data-jv="day" class="${J.view !== "week" ? "on" : ""}" aria-pressed="${J.view !== "week"}">Tag</button><button data-jv="week" class="${J.view === "week" ? "on" : ""}" aria-pressed="${J.view === "week"}">Woche</button></div>
     ${focusHint()}${visSen().length > 1 ? `<div class="chips sub" role="group" aria-label="Person"><button class="chip ${!J.sen ? "on" : ""}" data-jsen="">Alle</button>${visSen().map((s) => `<button class="chip ${J.sen === s.id ? "on" : ""}" data-jsen="${s.id}">${esc(s.name)}</button>`).join("")}</div>` : ""}
     ${journalBody()}${S.D.seniors.length ? fabCtx("journal-add", "Eintrag") : ""}`;
@@ -2973,32 +3057,31 @@ const famRet = () => { const r = fam()?.retention_months; return r == null ? 24 
 // Beispiel-Benachrichtigung – genau so baut die Edge Function die Texte (neutral = Standard)
 function pushExample(details) {
   const s = S.D.seniors[0], who = String(s?.name || "Oma").trim().split(/\s+/)[0];
-  const m = s && sMeds(s.id)[0];
+  const n = (S.D.plans || []).find((x) => !x.paused && (!x.senior_id || x.senior_id === s?.id));
   return details
-    ? { t: "💊 Medikament noch nicht gegeben?", b: `${m ? m.name + (m.dosage ? " " + m.dosage : "") : "Ramipril 5 mg"} (08:00 Uhr) für ${s?.name || "Oma"}` }
-    : { t: `Pflegekreis: Eine Einnahme für ${who} ist offen`, b: "Geplant 08:00 Uhr – bitte in der App nachsehen." };
+    ? { t: "Erinnerung", b: `${n?.title || "Schlüssel hinterlegen"} (08:00 Uhr) für ${s?.name || who}` }
+    : { t: "Erinnerung", b: "Eine Notiz ist fällig. Details in der App." };
 }
 const pushPrev = (d) => { const x = pushExample(d); return `<div class="push-prev" aria-label="Beispiel einer Benachrichtigung"><span class="pp-ic"><img src="icons/icon-192.png" alt=""></span><div><small>Pflegekreis · jetzt</small><b>${esc(x.t)}</b><span>${esc(x.b)}</span></div></div>`; };
 function privacySheet() {
   const admin = isAdmin(), p = { ...DEF_PREFS, ...(S.D.prefs || {}) }, ret = famRet();
   const { sh, close } = openSheet(`<h2>Datenschutz &amp; Daten</h2>
     <h3 class="sec">${sico("settings", "xs")} Benachrichtigungen</h3>
-    <div class="card"><label class="switch"><span><b>Details in Benachrichtigungen anzeigen</b><small class="muted">Medikament, Dosis, Notizen auf dem Sperrbildschirm. Standard: aus.</small></span><input type="checkbox" id="pd-sw" ${p.push_details ? "checked" : ""}><i></i></label>
+    <div class="card"><label class="switch"><span><b>Details in Benachrichtigungen anzeigen</b><small class="muted">Titel der Notiz auf dem Sperrbildschirm. Standard: aus.</small></span><input type="checkbox" id="pd-sw" ${p.push_details ? "checked" : ""}><i></i></label>
       <p class="muted small" id="pd-cap">${p.push_details ? "So sieht eine Benachrichtigung aus (mit Details):" : "So sieht eine Benachrichtigung aus (neutral):"}</p>
       <div id="pd-prev">${pushPrev(p.push_details)}</div>
       <p class="muted small">Der Name wird nur mit dem ersten Wort gezeigt (z. B. „Oma“), damit ihr bei mehreren Personen wisst, um wen es geht. Was genau fehlt, steht erst in der App.</p></div>
     <h3 class="sec">${sico("fam", "xs")} Eure Daten mitnehmen</h3>
     <div class="card"><p class="small">Lade alle Daten dieser Familie als Datei herunter (JSON, maschinenlesbar – Auskunft und Datenübertragbarkeit nach DSGVO). Enthält keine Daten anderer Familien und keine Geräte-Einstellungen der anderen Mitglieder.</p>
-      <div class="btns"><button class="btn" id="exp-btn">${ICON.download}<span>Daten exportieren (JSON)</span></button></div>
-      ${S.D.seniors.length ? `<p class="muted small">Für Ärztin oder Arzt besser lesbar:<br><button class="link small" id="exp-pdf">${ICON.report}<span>Arzt-Bericht als PDF erstellen</span></button></p>` : ""}</div>
+      <div class="btns"><button class="btn" id="exp-btn">${ICON.download}<span>Daten exportieren (JSON)</span></button></div></div>
     <h3 class="sec">${sico("soon", "xs")} Löschfrist</h3>
-    <div class="card"><p class="small">Einnahmen, Messwerte, Tagebuch, Übergaben und vergangene Pflegedienst-Einsätze werden automatisch gelöscht, wenn sie älter sind als:</p>
+    <div class="card"><p class="small">Tagebuch, abgehakte Notizen, Übergaben und vergangene Pflegedienst-Einsätze werden automatisch gelöscht, wenn sie älter sind als:</p>
       ${admin ? `<div class="seg small wrap" role="group" aria-label="Löschfrist">${RETENTION.map(([m, l]) => `<button type="button" data-ret="${m}" class="${m === ret ? "on" : ""}" aria-pressed="${m === ret}">${l}</button>`).join("")}</div>`
         : `<p><b id="ret-ro">${esc(retLabel(ret))}</b></p><p class="muted small">Ändern können nur Admins der Familie.</p>`}
-      <p class="muted small">Personen, Medikamenten-Pläne, Kontakte, Termine und Aufgaben bleiben. Gelöscht wird einmal täglich nachts.</p></div>
+      <p class="muted small">Personen, Notizen, Kontakte, Termine und Aufgaben bleiben. Gelöscht wird einmal täglich nachts.</p></div>
     <h3 class="sec">${sico("info", "xs")} Einwilligung</h3>
-    <div class="card" id="consent-revoke-box"><p>Du hast eingewilligt, dass Pflegekreis Gesundheitsdaten (Medikamente, Messwerte, Tagebuch, Termine) speichert, um die Pflege gemeinsam zu organisieren.${S.me.consent_version ? ` Fassung ${esc(S.me.consent_version)}.` : ""}</p>
-      <p>Widerrufst du die Einwilligung, dürfen wir diese Daten nicht weiter für dich verarbeiten. Deshalb wird dein Konto gelöscht. Familien, in denen du allein bist, werden mit allen Gesundheitsdaten gelöscht. In Familien mit weiteren Mitgliedern bleiben deren Einträge für die Familie, werden aber nicht mehr deinem Konto zugeordnet.</p>
+    <div class="card" id="consent-revoke-box"><p>Du hast den Hinweis gesehen, dass Pflegekreis kein Ort für Gesundheitsdaten ist und Notizen frei sind.${S.me.consent_version ? ` Fassung ${esc(S.me.consent_version)}.` : ""}</p>
+      <p>Widerrufst du die Einwilligung, wird dein Konto gelöscht. Familien, in denen du allein bist, werden mit allen Einträgen gelöscht. In Familien mit weiteren Mitgliedern bleiben deren Einträge für die Familie, werden aber nicht mehr deinem Konto zugeordnet.</p>
       <button class="btn danger" type="button" id="consent-revoke">Einwilligung widerrufen</button></div>
     <p class="center"><a href="datenschutz.html" target="_blank" rel="noopener">Datenschutzerklärung lesen</a></p>`, "privacy");
   $("#pd-sw", sh).onchange = async (e) => {
@@ -3012,7 +3095,6 @@ function privacySheet() {
     const a = document.createElement("a"); a.href = url; a.download = `pflegekreis-export-${today()}.json`; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000); toast("Export heruntergeladen");
   }).catch(() => {});
-  if ($("#exp-pdf", sh)) $("#exp-pdf", sh).onclick = () => { close(); reportSheet(vSid()); };
   $("#consent-revoke", sh).onclick = () => { close(); deleteAccount(true); };
   $$("[data-ret]", sh).forEach((b) => (b.onclick = async () => {
     const m = Number(b.dataset.ret); if (m === famRet()) return;
@@ -3110,7 +3192,7 @@ function sosOffline(snap, sel) {
 // PDF-Bausteine erst bei Bedarf laden (lokal, vom Service Worker auch offline vorgehalten)
 let pdfLib = null;
 const loadScript = (src) => new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(new Error("PDF-Baustein konnte nicht geladen werden – bitte Verbindung prüfen")); document.head.appendChild(s); });
-const needPdf = () => (pdfLib ||= (window.jspdf ? Promise.resolve() : loadScript("vendor/jspdf.umd.min.js")).then(() => (window.PF_PDF ? 0 : loadScript("pdf.js?v=1796062173"))).then(() => window.PF_PDF).catch((e) => { pdfLib = null; throw e; }));
+const needPdf = () => (pdfLib ||= (window.jspdf ? Promise.resolve() : loadScript("vendor/jspdf.umd.min.js")).then(() => (window.PF_PDF ? 0 : loadScript("pdf.js?v=1796480066"))).then(() => window.PF_PDF).catch((e) => { pdfLib = null; throw e; }));
 const fileSafe = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "");
 // Ergebnis: Teilen (iPhone: „In Dateien sichern“, AirDrop, Mail …), Öffnen, Herunterladen
 function pdfOut(box, blob, name) {
@@ -3269,7 +3351,7 @@ function bindPage(pg, id) {
   $$("[data-contact]", root).forEach((b) => (b.onclick = () => contactSheet(b.dataset.contact)));
   $$("[data-go]", root).forEach((el) => { el.onclick = (e) => { if (e.target.closest("button,a") && e.target.closest("button,a") !== el) return; location.hash = el.dataset.go; }; el.onkeydown = (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); location.hash = el.dataset.go; } }; });
   const cs = $("#csearch", root); if (cs) cs.oninput = () => { const q = cs.value.trim().toLowerCase(); let n = 0; $$(".crow", root).forEach((r) => { const hit = !q || r.dataset.q.includes(q); r.hidden = !hit; n += hit ? 1 : 0; }); $$(".cgroup", root).forEach((g) => (g.hidden = !$$(".crow", g).some((r) => !r.hidden))); $("#c-none", root).hidden = n > 0; };
-  bindNotes(root); bindDoses(root); bindHandoff(root); bindJournal(root);
+  bindNotes(root); bindPlanNotes(root); bindDoses(root); bindHandoff(root); bindJournal(root);
   if (pg === "home") bindHome(root);
   $$("[data-act]", root).forEach((b) => (b.onclick = () => act(b.dataset.act, b)));
   $$("[data-tf]", root).forEach((b) => (b.onclick = () => { S.taskFilter = b.dataset.tf; localStorage.setItem("pf-plan-f", b.dataset.tf); render(true); }));
@@ -3293,6 +3375,7 @@ function bindPage(pg, id) {
 async function act(a, el) {
   switch (a) {
     case "new-any": return newSheet();
+    case "new-note": return noteForm({ senior_id: el?.dataset?.sid || null });
     case "new-task": return taskForm({}, { senior_id: el.dataset.sid || S.taskSenior || null, due_date: today() });
     case "new-appt": return apptForm({}, { senior_id: el.dataset.sid || null, day: today() });
     case "new-contact": return contactForm({}, {});
@@ -3357,7 +3440,7 @@ function seniorForm(s) {
     </form>`);
   bindConsent(sh);
   $("#sf", sh).onsubmit = async (e) => { e.preventDefault(); const v = fd(e.target); delete v.consent; const r = await busy(e.target.querySelector("[type=submit]"), () => call("senior_save", { id: s.id, ...v, ...(s.id ? {} : consentArgs(fd(e.target))) })).catch(() => null); if (r) { close(); toast("Gespeichert"); await reload(); } };
-  if ($("#sf-del", sh)) $("#sf-del", sh).onclick = async () => { if (await confirmSheet(`${s.name} löschen?`, "Termine, Aufgaben, Kontakte, Medikamente, Messwerte und Tagebuch dieser Person werden mitgelöscht.")) { close(); await busy(null, () => call("senior_delete", { id: s.id })).catch(() => {}); location.hash = "#/"; await reload(); } };
+  if ($("#sf-del", sh)) $("#sf-del", sh).onclick = async () => { if (await confirmSheet(`${s.name} löschen?`, "Termine, Aufgaben, Kontakte, Notizen und Tagebuch dieser Person werden mitgelöscht.")) { close(); await busy(null, () => call("senior_delete", { id: s.id })).catch(() => {}); location.hash = "#/"; await reload(); } };
 }
 function memberSheet(uid) {
   const m = member(uid); if (!m) return;
@@ -3397,7 +3480,7 @@ function roleSheet(m) {
 }
 function deleteAccount(revoke = false) {
   const lead = revoke
-    ? "Du widerrufst die Einwilligung in die Verarbeitung von Gesundheitsdaten. Danach wird dein Konto gelöscht. Familien, in denen du allein bist, werden mit allen Gesundheitsdaten gelöscht. In Familien mit weiteren Mitgliedern bleiben deren Einträge, werden aber nicht mehr deinem Konto zugeordnet."
+    ? "Du widerrufst die Einwilligung. Danach wird dein Konto gelöscht. Familien, in denen du allein bist, werden mit allen Einträgen gelöscht. In Familien mit weiteren Mitgliedern bleiben deren Einträge, werden aber nicht mehr deinem Konto zugeordnet."
     : "Dein Konto und deine Mitgliedschaften werden gelöscht. Familien, in denen du allein bist, werden komplett gelöscht.";
   const { sh, close } = openSheet(`<h2>${revoke ? "Einwilligung widerrufen?" : "Konto löschen?"}</h2><p>${lead} Tippe zur Bestätigung deinen Benutzernamen <b>${esc(S.me.username)}</b>:</p>
     <form id="df" class="form"><input class="inp" name="c" required autocapitalize="none"><div class="btns"><button type="button" class="btn ghost" data-close>Abbrechen</button><button class="btn danger" type="submit">Endgültig löschen</button></div></form>`);
