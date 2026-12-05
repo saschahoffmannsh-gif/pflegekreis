@@ -534,8 +534,14 @@ window.PF_DEMO_BACKEND = function (C) {
       const medIds = new Set(db.meds.filter((m) => m.family_id === fid && (!sid || m.senior_id === sid)).map((m) => m.id));
       const own = (rows) => sid ? rows.filter((x) => x.senior_id === sid) : rows;
       const A = new Date(day + "T00:00:00").toISOString(), Bs = new Date(addDays(day, 1) + "T00:00:00").toISOString(), f = (k) => db[k].filter((x) => x.family_id === fid), inR = (t) => t && t >= A && t < Bs;
+      const planDone = (db.planDone || []).filter((x) => {
+        if (x.family_id !== fid || x.day !== day || !x.done_at) return false;
+        const n = (db.plans || []).find((p) => p.id === x.note_id);
+        if (!n || n.family_id !== fid) return false;
+        return !sid || n.senior_id === sid;
+      });
       return delay(clone({ care: own(f("care")).filter((c) => inR(c.created_at)), doses: f("doses").filter((d) => (d.day === day || inR(d.given_at)) && (!sid || medIds.has(d.medication_id))),
-        handoffs: own(f("handoffs")).filter((h) => h.created_at < Bs && (!h.ended_at || h.ended_at >= A)), tasks: own(f("tasks")).filter((t) => t.status === "done" && inR(t.completed_at)), appts: own(f("appts")).filter((a) => inR(a.starts_at)), vitals: own(f("vitals")).filter((v) => inR(v.measured_at)) }));
+        handoffs: own(f("handoffs")).filter((h) => h.created_at < Bs && (!h.ended_at || h.ended_at >= A)), tasks: own(f("tasks")).filter((t) => t.status === "done" && inR(t.completed_at)), appts: own(f("appts")).filter((a) => inR(a.starts_at)), vitals: own(f("vitals")).filter((v) => inR(v.measured_at)), planDone }));
     },
     // Arzt-Bericht: Einnahmen und Befinden für einen längeren Zeitraum (nur lesen)
     realtime(fid, cb) { const f = () => cb(); listeners.add(f); return () => listeners.delete(f); },

@@ -2537,12 +2537,12 @@ function pageHandoffPick(sid) {
 // Quelle sind die echten Daten (Kurz-Einträge, Gaben, Übergaben, erledigte Aufgaben, Termine) – nicht der Chat.
 const JCAT = {
   med: { i: "💊", n: "Medikament" }, food: { i: "🍽️", n: "Essen" }, sleep: { i: "😴", n: "Schlaf" }, mood: { i: "😊", n: "Stimmung" },
-  health: { i: "⚠️", n: "Gesundheit" }, handoff: { i: "🤝", n: "Übergabe" }, task: { i: "✅", n: "Aufgabe" }, appt: { i: "📅", n: "Termin" }, vit: { i: "🩺", n: "Werte" },
+  health: { i: "⚠️", n: "Gesundheit" }, handoff: { i: "🤝", n: "Übergabe" }, task: { i: "✅", n: "Aufgabe" }, note: { i: "📝", n: "Notiz" }, appt: { i: "📅", n: "Termin" }, vit: { i: "🩺", n: "Werte" },
 };
-const JK = { med: "med", task: "task", appt: "appt", handoff: "handoff", vit: "vit" }; // Befinden-Einträge behalten ihr Emoji am Knoten
+const JK = { med: "med", task: "task", note: "note", appt: "appt", handoff: "handoff", vit: "vit" }; // Befinden-Einträge behalten ihr Emoji am Knoten
 const CARE_CAT = { med: "med", ate_well: "food", ate_little: "food", slept_well: "sleep", slept_bad: "sleep", mood_good: "mood", mood_ok: "mood", mood_bad: "mood", restless: "mood", pain: "health", special: "health", help: "health" };
 const JWIN = 7; // so viele Tage zurück lädt load() – ältere Tage holt das Tagebuch bei Bedarf nach
-const jState = () => (S.j ||= { day: today(), view: "day", sen: "", mem: "", x: { care: [], doses: [], handoffs: [], tasks: [], appts: [], vitals: [] }, got: new Set(), busy: new Set() });
+const jState = () => (S.j ||= { day: today(), view: "day", sen: "", mem: "", x: { care: [], doses: [], handoffs: [], tasks: [], appts: [], vitals: [], planDone: [] }, got: new Set(), busy: new Set() });
 const uniqBy = (xs) => { const m = new Map(); for (const x of xs) m.set(x.id, x); return [...m.values()]; };
 const jAll = (k) => uniqBy([...(S.D[k] || []), ...(jState().x[k] || [])]);
 const dayBounds = (d) => [new Date(d + "T00:00:00").getTime(), new Date(addDays(d, 1) + "T00:00:00").getTime()];
@@ -2553,7 +2553,16 @@ async function jEnsure(d) {
   const J = jState();
   if (d >= addDays(today(), -JWIN) || J.got.has(d) || J.busy.has(d) || !API.journal) return;
   J.busy.add(d);
-  try { const r = await API.journal(S.fid, d); for (const k of Object.keys(J.x)) J.x[k] = uniqBy([...J.x[k], ...(r[k] || [])]); J.got.add(d); }
+  try {
+    const r = await API.journal(S.fid, d);
+    for (const k of Object.keys(J.x)) {
+      if (k === "planDone") {
+        const have = new Set(J.x.planDone.map((x) => `${x.note_id}|${x.day}|${x.slot || ""}`));
+        J.x.planDone = J.x.planDone.concat((r.planDone || []).filter((x) => !have.has(`${x.note_id}|${x.day}|${x.slot || ""}`)));
+      } else J.x[k] = uniqBy([...J.x[k], ...(r[k] || [])]);
+    }
+    J.got.add(d);
+  }
   catch (e) { toast(e.message, 4000); }
   J.busy.delete(d);
   if (route().page === "tagebuch" || route().page === "person") render(true);
@@ -2586,6 +2595,16 @@ function jEvents(d, { sid = "", mem = "" } = {}) {
     ev.push({ id: "p" + w.r.id + d, ts: new Date(w.s).toISOString(), cat: "handoff", icon: "🤝", who: null, carer: w.c.name, sid: s.id, title: on ? `ist da seit ${hmMs(w.s)} (bis ${hmMs(w.e)})` : `da ${hmMs(w.s)}–${hmMs(w.e)}`, note: `${w.c.name} · laut Einsatzplan`, plan: true });
   }
   for (const t of jAll("tasks")) if (t.status === "done" && inD(t.completed_at)) ev.push({ id: "k" + t.id, ts: t.completed_at, cat: "task", icon: "✅", ...jDoer(t, t.completed_by), sid: t.senior_id, title: `${doerUid(t, t.completed_by) === S.uid && !isCarer(t) ? "hast" : "hat"} erledigt: ${t.title}`, note: "", tone: "ok" });
+  const seenNote = new Set();
+  for (const row of [...(S.D.planDone || []), ...(jState().x.planDone || [])]) {
+    if (!row?.done_at || row.day !== d) continue;
+    const key = `${row.note_id}|${row.slot || ""}`;
+    if (seenNote.has(key)) continue;
+    seenNote.add(key);
+    const n = (S.D.plans || []).find((p) => p.id === row.note_id);
+    if (!n) continue;
+    ev.push({ id: "nd" + key, ts: row.done_at, cat: "note", icon: "📝", who: row.done_by || null, sid: n.senior_id || null, title: `${row.done_by === S.uid ? "hast" : "hat"} erledigt: ${n.title}`, note: [row.slot ? `${row.slot} Uhr` : "", n.category].filter(Boolean).join(" · "), tone: "ok" });
+  }
   for (const ap of jAll("appts")) if (inD(ap.starts_at)) ev.push({ id: "a" + ap.id, ts: ap.starts_at, cat: "appt", icon: KINDS[ap.kind]?.e || "📅", who: null, sid: ap.senior_id, title: ap.title, note: ap.location || "", appt: ap.id });
   return ev.filter((e) => (!sid || e.sid === sid || (!e.sid && e.cat !== "med")) && inFocus(e.sid) && (!mem || e.who === mem)).sort((x, y) => x.ts.localeCompare(y.ts));
 }
@@ -2602,7 +2621,7 @@ function jRibbon(d, sid, { label = true, compact = false } = {}) {
 }
 const ribScale = () => `<div class="rib-scale" aria-hidden="true"><span>0</span><span>6</span><span>12</span><span>18</span><span>24 Uhr</span></div>`;
 function jSummary(d, ev, sids) {
-  const notes = ev.filter((e) => e.id[0] === "c").length, done = ev.filter((e) => e.cat === "task").length;
+  const notes = ev.filter((e) => e.id[0] === "c").length, done = ev.filter((e) => e.cat === "task" || e.cat === "note").length;
   const per = new Map(); for (const e of ev) if (e.who) per.set(e.who, (per.get(e.who) || 0) + 1);
   const people = [...per.entries()].sort((a, b) => b[1] - a[1]);
   return `<section class="card jsum ${sids.length > 1 || multiSen() ? "lbl" : ""}">
@@ -2619,8 +2638,8 @@ function jItem(e, { showSen }) {
   const who = e.carer ? `<b class="tl-who carer-tag" title="${esc(e.carer)}">${ICON.carer}<span>Pflegedienst</span></b>` : e.who ? `<b class="tl-who" style="--m:${memColor(e.who)}">${esc(e.who === S.uid ? "Du" : nmPlain(e.who))}</b>` : "";
   const ent = e.ent && (e.carer || e.ent !== e.who) ? `<span class="tl-ent">eingetragen von ${e.ent === S.uid ? "dir" : esc(nmPlain(e.ent))}</span>` : "";
   const snap = e.snap && ((e.snap.tasks?.length || 0) + ((e.snap.notes || e.snap.meds || []).length) || e.snap.appt) ? `<details class="tl-more"><summary>Was war offen?</summary>${e.snap.tasks?.length ? `<p><b>Aufgaben:</b> ${e.snap.tasks.map(esc).join(" · ")}</p>` : ""}${e.snap.appt ? `<p><b>Nächster Termin:</b> ${esc(e.snap.appt)}</p>` : ""}</details>` : "";
-  const title = e.cat === "handoff" || e.cat === "task" ? `${who} ${esc(e.title)}` : `${esc(e.title)}`;
-  const by = e.cat === "handoff" || e.cat === "task" ? ent : e.who || e.carer ? `${who}${ent ? " " + ent : ""}` : e.tone === "bad" ? `<span class="muted">Automatisch erkannt</span>` : "";
+  const title = e.cat === "handoff" || e.cat === "task" || e.cat === "note" ? `${who} ${esc(e.title)}` : `${esc(e.title)}`;
+  const by = e.cat === "handoff" || e.cat === "task" || e.cat === "note" ? ent : e.who || e.carer ? `${who}${ent ? " " + ent : ""}` : e.tone === "bad" ? `<span class="muted">Automatisch erkannt</span>` : "";
   return `<li class="tl-i ${e.tone || ""} cat-${e.cat}" style="--r:${r ? memColor(r.taken_by) : "transparent"}">
     <time class="tl-t" datetime="${e.ts}">${hm(e.ts)}</time>
     <span class="tl-node${e.carer ? " carer" : ""}" style="--m:${memColor(e.who)}" aria-hidden="true">${e.carer ? ICON.carer : e.who ? esc(initials(nmPlain(e.who))) : e.icon}${e.who || e.carer ? `<i class="tl-cat">${e.icon}</i>` : ""}</span>
@@ -2676,7 +2695,7 @@ function journalBody({ sid = "", embedded = false } = {}) {
 function pageJournal() {
   const J = jState();
   if (J.sen && (!senior(J.sen) || !inFocus(J.sen))) J.sen = "";
-  return `<div class="page-h"><p class="muted">Wer hat wann was gemacht – aus Einträgen, Übergaben und Aufgaben.</p></div>
+  return `<div class="page-h"><p class="muted">Wer hat wann was gemacht – aus Einträgen, Übergaben, Aufgaben und Notizen.</p></div>
     <div class="seg small jv" role="group" aria-label="Ansicht"><button data-jv="day" class="${J.view !== "week" ? "on" : ""}" aria-pressed="${J.view !== "week"}">Tag</button><button data-jv="week" class="${J.view === "week" ? "on" : ""}" aria-pressed="${J.view === "week"}">Woche</button></div>
     ${focusHint()}${visSen().length > 1 ? `<div class="chips sub" role="group" aria-label="Person"><button class="chip ${!J.sen ? "on" : ""}" data-jsen="">Alle</button>${visSen().map((s) => `<button class="chip ${J.sen === s.id ? "on" : ""}" data-jsen="${s.id}">${esc(s.name)}</button>`).join("")}</div>` : ""}
     ${journalBody()}${S.D.seniors.length ? fabCtx("journal-add", "Eintrag") : ""}`;
@@ -2957,7 +2976,7 @@ function sosOffline(snap, sel) {
 // PDF-Bausteine erst bei Bedarf laden (lokal, vom Service Worker auch offline vorgehalten)
 let pdfLib = null;
 const loadScript = (src) => new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(new Error("PDF-Baustein konnte nicht geladen werden – bitte Verbindung prüfen")); document.head.appendChild(s); });
-const needPdf = () => (pdfLib ||= (window.jspdf ? Promise.resolve() : loadScript("vendor/jspdf.umd.min.js")).then(() => (window.PF_PDF ? 0 : loadScript("pdf.js?v=1796496982"))).then(() => window.PF_PDF).catch((e) => { pdfLib = null; throw e; }));
+const needPdf = () => (pdfLib ||= (window.jspdf ? Promise.resolve() : loadScript("vendor/jspdf.umd.min.js")).then(() => (window.PF_PDF ? 0 : loadScript("pdf.js?v=1796502796"))).then(() => window.PF_PDF).catch((e) => { pdfLib = null; throw e; }));
 const fileSafe = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "");
 // Ergebnis: Teilen (iPhone: „In Dateien sichern“, AirDrop, Mail …), Öffnen, Herunterladen
 function pdfOut(box, blob, name) {
