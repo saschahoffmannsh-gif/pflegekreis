@@ -929,7 +929,7 @@ async function reload() {
   S.fams = fams;
   if (!fams.some((f) => f.id === S.fid)) { if (fams.length) return openFamily(fams[0].id); S.D = null; return renderOnboarding(); }
   S.D = D; S.D.contacts ||= []; S.D.messages = [];
-  if (!DEMO) { try { applyAvatars(await API.fn("avatar_urls")); } catch { /* Spalten oder Funktion noch nicht da */ } }
+  if (!DEMO) { try { applyAvatars(await call("avatar_urls")); } catch { /* Spalten oder Funktion noch nicht da */ } }
   /* Notfallkarte entfällt – keine Offline-Kopie mehr. */
   if (S.onboard) return;
   if (!$(".sheet")) render(true); else { sheetRefresh?.(); renderBehind(); }
@@ -2957,7 +2957,7 @@ function sosOffline(snap, sel) {
 // PDF-Bausteine erst bei Bedarf laden (lokal, vom Service Worker auch offline vorgehalten)
 let pdfLib = null;
 const loadScript = (src) => new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(new Error("PDF-Baustein konnte nicht geladen werden – bitte Verbindung prüfen")); document.head.appendChild(s); });
-const needPdf = () => (pdfLib ||= (window.jspdf ? Promise.resolve() : loadScript("vendor/jspdf.umd.min.js")).then(() => (window.PF_PDF ? 0 : loadScript("pdf.js?v=1796493736"))).then(() => window.PF_PDF).catch((e) => { pdfLib = null; throw e; }));
+const needPdf = () => (pdfLib ||= (window.jspdf ? Promise.resolve() : loadScript("vendor/jspdf.umd.min.js")).then(() => (window.PF_PDF ? 0 : loadScript("pdf.js?v=1796495452"))).then(() => window.PF_PDF).catch((e) => { pdfLib = null; throw e; }));
 const fileSafe = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "");
 // Ergebnis: Teilen (iPhone: „In Dateien sichern“, AirDrop, Mail …), Öffnen, Herunterladen
 function pdfOut(box, blob, name) {
@@ -3050,9 +3050,9 @@ async function act(a, el) {
     case "avatar": return avatarSheet({
       title: "Dein Profilbild",
       canClear: !!(S.me?.avatar_url || S.me?.avatar_preset),
-      onPreset: async (n) => { await API.fn("avatar_save", { preset: n }); if (S.me) { S.me.avatar_preset = n; S.me.avatar_url = ""; } toast("Gespeichert"); await reload(); },
-      onJpeg: async (jpeg) => { await API.fn("avatar_save", { jpeg }); toast("Foto gespeichert"); await reload(); },
-      onClear: async () => { await API.fn("avatar_save", { clear: true }); if (S.me) { S.me.avatar_preset = null; S.me.avatar_url = ""; } toast("Bild entfernt"); await reload(); },
+      onPreset: async (n) => { await call("avatar_save", { preset: n }); if (S.me) { S.me.avatar_preset = n; S.me.avatar_url = ""; } toast("Gespeichert"); await reload(); },
+      onJpeg: async (jpeg) => { await call("avatar_save", { jpeg }); toast("Foto gespeichert"); await reload(); },
+      onClear: async () => { await call("avatar_save", { clear: true }); if (S.me) { S.me.avatar_preset = null; S.me.avatar_url = ""; } toast("Bild entfernt"); await reload(); },
     });
     case "rename-me": return promptSheet("Dein Name", S.me.display_name, 40, async (v) => { await API.fn("update_profile", { display_name: v }); S.me.display_name = v; await reload(); });
     case "rename-fam": return promptSheet("Name der Familie", fam().name, 60, async (v) => { await call("rename_family", { name: v }); await reload(); });

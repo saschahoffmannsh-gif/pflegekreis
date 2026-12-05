@@ -9,6 +9,7 @@
   --rose:#F2F6F8; --peach:#FFEEE9; --sand:#F2F6F8; --mist:#E3EBEF;
   --sh:0 1px 2px rgba(16,35,43,.05),0 8px 24px rgba(16,60,70,.09);
 }
+html{color-scheme:light}
 html,body{background:var(--bg);color:var(--ink);font-family:Jakarta,InterApp,ui-sans-serif,system-ui,sans-serif;font-weight:500}
 h1,h2,h3,b,.btn,.nav a,.otake,.hhtake{font-weight:800}
 .top.mast{position:relative;z-index:2;display:block;color:#fff;overflow:hidden;border:0;border-radius:0 0 28px 28px;background:linear-gradient(125deg,#06585A 0%,#0A7C74 55%,#14A08F 100%);padding:max(12px,var(--safe-t)) 16px 22px;margin:0;box-shadow:none}
@@ -86,32 +87,3 @@ body.pg-home #page{margin-top:-34px;position:relative;z-index:3}
 .av-pick button{min-height:72px;border:0;border-radius:16px;background:#fff;box-shadow:inset 0 0 0 1.5px var(--line);display:grid;place-items:center;cursor:pointer}
 .av-pick button.on{box-shadow:inset 0 0 0 2.5px var(--acc)}
 .av-pick img,.av-pick .ava{width:48px;height:48px}
-@media (prefers-color-scheme:dark){
-  :root{--ink:#E7F0F2;--muted:#A9BCC3;--bg:#0E1A1E;--card:#173036;--line:#2A454C;--acc-soft:#143834;--acc-tint:#102E2C;--coral-s:#3A221C;--warn-soft:#3A2C16;--ok-soft:#123226;--sh:0 8px 24px rgba(0,0,0,.35)}
-  .top.mast{background:linear-gradient(125deg,#04343A,#0A7C74 70%)}
-  .page,.auth{background:transparent}
-  .calt,.flow .ft b,.mrow,.crow{color:var(--ink)}
-  input,textarea,select{background:#10262B;color:var(--ink);border-color:var(--line)}
-  .card,.ocol,.sheet,.flow,.hht.on,.ppl,.nav,.auth .card,.calt,.home .card{background:#173036;color:#F4FBFC}
-  .calt,.calt-t b,.calt-c{color:#F4FBFC}
-  .calt-t small{color:#D7E6EA}
-  .oph{background:linear-gradient(120deg,#143834,#173036);color:#F4FBFC}
-  .oph b,.flow .ft b,.mrow b,.crow b{color:#F4FBFC}
-  .hhtabs{background:#0E2428}
-  .hht{background:#173036;color:#F4FBFC}
-  .hht.on{background:#0A7C74;color:#fff}
-  .ppl{background:#173036;color:#F4FBFC}
-  .ppl.on{color:#fff}
-  .ocare,.ocare b,.ocare.carer-now,.ocare.carer-next{background:#143834;color:#F4FBFC}
-  .flow .tm,.flow .ft b{color:#F4FBFC}
-  .flow.late .tm,.flow.late .ft b{color:#FFD2C8}
-  .nowbox{background:#3A221C;box-shadow:inset 0 0 0 1.5px #6A3428}
-  .nowbox h3,.nowbox h3 .nbadge{color:#FFD2C8}
-  .nowbox h3 .nbadge{background:#4A2A24}
-  .flow{box-shadow:inset 0 0 0 1.5px var(--line);background:#173036}
-  .nav{background:rgba(23,48,54,.96)}
-  .nav a,.nav-new,.nav-new span{color:#E7F0F2}
-  .nav a.on{color:#9AF0E4}
-  .nav-new i{box-shadow:0 10px 20px rgba(228,87,61,.35),0 0 0 4px #173036}
-  .hhtake{background:#173036;color:#F4FBFC}
-}
