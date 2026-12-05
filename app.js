@@ -121,13 +121,6 @@ function liveBackend() {
       ]);
       return { care: chk(care), doses: [], handoffs: chk(handoffs), tasks: chk(tasks), appts: chk(appts), vitals: [], planDone: done.error ? [] : done.data || [] };
     },
-    // Arzt-Bericht: Einnahmen (seitenweise, je bis 1000 Zeilen) und Befinden für bis zu 90 Tage nachladen (nur lesen, per RLS)
-    async report(fid, fromIso, fromDay, medIds = []) {
-      const doses = [];
-      if (medIds.length) for (let i = 0; i < 10; i++) { const d = chk(await sb.from("pf_med_doses").select("medication_id,day,slot,given_at,given_by,missed_notified_at,done_by_kind,carer_contact_id").eq("family_id", fid).in("medication_id", medIds).gte("day", fromDay).order("day").range(i * 1000, i * 1000 + 999)); doses.push(...d); if (d.length < 1000) break; }
-      const care = chk(await sb.from("pf_care_entries").select("*").eq("family_id", fid).gte("created_at", fromIso).order("created_at", { ascending: false }).limit(1000));
-      return { doses, care };
-    },
     realtime(fid, cb) {
       const ch = sb.channel("pf-" + fid);
       for (const t of ["pf_tasks", "pf_appointments", "pf_contacts", "pf_notes", "pf_seniors", "pf_members", "pf_plan_notes", "pf_plan_note_done", "pf_care_entries", "pf_handoffs", "pf_carer_shifts"])
@@ -173,9 +166,10 @@ const careK = (k) => CARE[k] || CARE_SR[k] || { e: "•", n: k };
 const CONSENT_VERSION = "2026-12-01";
 const CONSENT_HEALTH = "Pflegekreis ist kein Ort für Gesundheitsdaten. Trag hier nichts Medizinisches ein. Notizen sind frei und nur für eure Organisation gedacht.";
 const PRIVACY_HREF = `<a href="datenschutz.html" target="_blank" rel="noopener">Datenschutzerklärung</a>`;
-const CONSENT_PRIVACY = `Ich habe die ${PRIVACY_HREF} gelesen. Meine Angaben werden gespeichert und nur den Mitgliedern meiner Familie angezeigt.`;
+const TERMS_HREF = `<a href="nutzungsbedingungen.html" target="_blank" rel="noopener">Nutzungsbedingungen</a>`;
+const CONSENT_PRIVACY = `Ich habe die ${PRIVACY_HREF} gelesen und akzeptiere die ${TERMS_HREF}. Meine Angaben werden gespeichert und nur den Mitgliedern meiner Familie angezeigt.`;
 // Kurze Fassung am Häkchen; der volle Wortlaut bleibt im Text (aufklappbar) und in der Datenschutzerklärung.
-const CONSENT_PRIVACY_SHORT = `Ich habe die ${PRIVACY_HREF} gelesen. Meine Angaben werden gespeichert und nur meiner Familie angezeigt.`;
+const CONSENT_PRIVACY_SHORT = `Ich habe die ${PRIVACY_HREF} gelesen und akzeptiere die ${TERMS_HREF}. Meine Angaben werden gespeichert und nur meiner Familie angezeigt.`;
 const CONSENT_HEALTH_SHORT = `Trag hier keine Gesundheitsdaten ein. Notizen sind frei. ${PRIVACY_HREF}`;
 function agreeBox(name, summary, full) {
   const id = "agree-" + name;
@@ -240,6 +234,7 @@ const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate(
 const today = () => ymd(new Date());
 const addDays = (s, n) => { const d = new Date(s + "T12:00:00"); d.setDate(d.getDate() + n); return ymd(d); };
 const parseD = (s) => new Date(s + "T12:00:00");
+const shortDay = (d) => parseD(d).toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit" });
 function dayLabel(s, long = false) {
   const t = today();
   if (s === t) return "Heute"; if (s === addDays(t, 1)) return "Morgen"; if (s === addDays(t, -1)) return "Gestern";
@@ -424,7 +419,7 @@ const inviteLink = (code) => `${baseUrl()}?invite=${encodeURIComponent(code)}`;
 const invExp = (f) => (f?.invite_expires_at ? new Date(f.invite_expires_at) : null);
 const invExpired = (f) => { const d = invExp(f); return !!d && d.getTime() < Date.now(); };
 const invNote = (f, admin) => { const d = invExp(f); if (!d) return ""; return invExpired(f) ? `<p class="err center inv-exp">Dieser Code ist abgelaufen.${admin ? " Erzeuge einen neuen." : " Bitte einen Admin um einen neuen Code."}</p>` : `<p class="muted small center inv-valid">Gültig bis ${d.toLocaleDateString("de-DE", { day: "numeric", month: "long" })}</p>`; };
-const LEGAL = `<nav class="legal-links"><a href="datenschutz.html" target="_blank" rel="noopener">Datenschutz</a><span aria-hidden="true">·</span><a href="impressum.html" target="_blank" rel="noopener">Impressum</a></nav>`;
+const LEGAL = `<nav class="legal-links"><a href="datenschutz.html" target="_blank" rel="noopener">Datenschutz</a><span aria-hidden="true">·</span><a href="nutzungsbedingungen.html" target="_blank" rel="noopener">Nutzungsbedingungen</a><span aria-hidden="true">·</span><a href="impressum.html" target="_blank" rel="noopener">Impressum</a></nav>`;
 const ICON = {
   home: '<svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
   tasks: '<svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 1.5 1.5L7.5 5M3.5 12l1.5 1.5L7.5 11M3.5 18l1.5 1.5L7.5 17"/></svg>',
@@ -1099,10 +1094,6 @@ const SR_FEEL = [["mood_good", "😊", "Gut"], ["mood_ok", "😐", "Geht so"], [
 const SR_CCAT = { familie: "Familie", arzt: "Hausarzt", facharzt: "Facharzt", pflegedienst: "Pflegedienst", apotheke: "Apotheke" };
 const srGreet = () => { const h = new Date().getHours(); return h < 11 ? "Guten Morgen" : h < 18 ? "Guten Tag" : "Guten Abend"; };
 const srFirst = () => (S.me?.display_name || "").trim().split(/\s+/)[0];
-function srDoses(sid) {
-  const now = Date.now(), xs = medDoses(today(), sid);
-  return { now: xs.filter((x) => x.status !== "given" && x.sched <= now + 60 * 60000), later: xs.filter((x) => x.status !== "given" && x.sched > now + 60 * 60000), done: xs.filter((x) => x.status === "given"), all: xs };
-}
 function srAppts(sid) {
   const t = today(), mine = (a) => !a.senior_id || a.senior_id === sid;
   const xs = (S.D.appts || []).filter(mine).sort((a, b) => a.starts_at.localeCompare(b.starts_at));
@@ -1112,8 +1103,7 @@ function srAppts(sid) {
 const srCalls = (sid) => sortContacts((S.D.contacts || []).filter((c) => c.phone && SR_CCAT[c.category] && (!c.senior_id || c.senior_id === sid)))
   .sort((a, b) => (a.category === "familie" ? 0 : 1) - (b.category === "familie" ? 0 : 1));
 function srHome(s) {
-  const d = srDoses(s.id), ap = srAppts(s.id), feel = (S.D.care || []).find((e) => e.senior_id === s.id && e.author_id === S.uid && isoDay(e.created_at) === today() && SR_FEEL.some((f) => f[0] === e.kind));
-  const medSub = !d.all.length ? "Heute keine" : d.now.length ? `<b class="sr-due">${d.now.length} jetzt fällig</b>` : d.later.length ? `Nächste um ${d.later[0].slot} Uhr` : "Alles genommen ✓";
+  const ap = srAppts(s.id), feel = (S.D.care || []).find((e) => e.senior_id === s.id && e.author_id === S.uid && isoDay(e.created_at) === today() && SR_FEEL.some((f) => f[0] === e.kind));
   const apSub = ap.tod.length ? `${ap.tod.length === 1 ? "1 Termin" : ap.tod.length + " Termine"} · ${hm(ap.tod[0].starts_at)} Uhr` : ap.next ? `Nächster: ${shortDay(isoDay(ap.next.starts_at))}` : "Keine Termine";
   const tile = (href, ico, title, sub, cls = "") => `<a class="sr-tile ${cls}" href="${href}"><span class="sr-ico" aria-hidden="true">${ico}</span><span class="sr-tt"><b>${title}</b><small>${sub}</small></span></a>`;
   const cw = carerNow(s.id), cn = !cw && carerNext(s.id);
@@ -1132,16 +1122,6 @@ function srMeds(s) {
   const row = (x) => `<div class="sr-dose ${x.done ? "given" : ""}"><div class="sr-dt"><b>${esc(x.slot || "–")}</b><small>${x.slot ? "Uhr" : ""}</small></div><div class="sr-db"><b>${esc(x.n.title)}</b>${x.n.category ? `<small>${esc(x.n.category)}</small>` : ""}${x.done ? `<span class="sr-ok">✓ Erledigt</span>` : ""}</div>${x.done ? `<button class="sr-undo" data-nundo="${x.n.id}|${x.day}|${x.slot}">Zurück</button>` : `<button class="sr-take" data-ndone="${x.n.id}|${x.day}|${x.slot}">${ICON.check}<span>Erledigt</span></button>`}</div>`;
   return `<h1 class="sr-title">📝 Meine Notizen</h1>${xs.length ? `<div class="sr-list">${xs.map(row).join("")}</div>` : `<p class="sr-empty">Für heute ist keine Notiz fällig.</p>`}`;
 }
-function srMedsOld(s) {
-  const d = srDoses(s.id);
-  const row = (x) => `<div class="sr-dose ${x.status}" data-fk="d:${x.med.id}|${x.slot}"><div class="sr-dt"><b>${x.slot}</b><small>Uhr</small></div><div class="sr-db"><b>${esc(x.med.name)}</b>${x.med.dosage ? `<small>${esc(x.med.dosage)}</small>` : ""}${x.med.note ? `<small class="muted">${esc(x.med.note)}</small>` : ""}
-    ${x.status === "given" ? `<span class="sr-ok">✓ Genommen ${hm(x.dose.given_at)} Uhr${x.dose.given_by !== S.uid ? ` · ${esc(nmPlain(x.dose.given_by))}` : ""}</span>` : x.status === "missed" ? `<span class="sr-late">Noch nicht genommen</span>` : ""}</div>
-    ${x.status === "given" ? (x.dose.given_by === S.uid ? `<button class="sr-undo" data-undo="${x.dose.id}">Zurück</button>` : "") : `<button class="sr-take" data-give="${x.med.id}|${x.day}|${x.slot}">${ICON.check}<span>Genommen</span></button>`}</div>`;
-  const sec = (t, xs) => xs.length ? `<h2 class="sr-h">${t}</h2><div class="sr-list">${xs.map(row).join("")}</div>` : "";
-  return `<h1 class="sr-title">💊 Meine Medikamente</h1>
-    ${!d.all.length ? `<p class="sr-empty">Für heute sind keine Medikamente eingetragen.</p>` : !d.now.length ? `<p class="sr-empty good">${d.later.length ? "Gerade ist nichts fällig. 👍" : "Alles für heute genommen. 👍"}</p>` : ""}
-    ${sec("Jetzt", d.now)}${sec("Später heute", d.later)}${sec("Schon genommen", d.done)}`;
-}
 function srToday(s) {
   const { tod, next } = srAppts(s.id);
   const row = (a, day) => `<div class="sr-appt"><div class="sr-dt"><b>${hm(a.starts_at)}</b><small>Uhr</small></div><div class="sr-db"><b>${esc(a.title)}</b>${day ? `<small>${esc(day)}</small>` : ""}${a.location ? `<small class="muted">📍 ${esc(a.location.split("\n")[0])}</small>` : ""}</div></div>`;
@@ -1157,19 +1137,6 @@ function srFeel(s) {
     <form id="sr-note" class="sr-form"><label class="sr-lab" for="sr-nt">Möchtest du etwas dazu sagen?</label><textarea id="sr-nt" name="note" rows="2" maxlength="280" placeholder="z. B. Knie tut weh"></textarea><button class="sr-btn" type="submit">Senden</button><p class="err"></p></form>
     ${mine.length ? `<h2 class="sr-h">Heute schon eingetragen</h2><div class="sr-list">${mine.map((e) => `<div class="sr-mini">${careK(e.kind).e} ${esc(careK(e.kind).n)}${e.note ? ` – ${esc(e.note)}` : ""} <small>${hm(e.created_at)} Uhr</small></div>`).join("")}</div>` : ""}`;
 }
-function srMeasure(s) {
-  const k = S.srKind || "bp", mm = gluMmol();
-  const last = (S.D.vitals || []).filter((v) => v.senior_id === s.id && v.kind === k).slice(0, 3);
-  return `<h1 class="sr-title">🩺 Wert messen</h1>
-    <div class="sr-seg" role="tablist"><button data-sk="bp" class="${k === "bp" ? "on" : ""}" role="tab" aria-selected="${k === "bp"}">Blutdruck</button><button data-sk="glucose" class="${k === "glucose" ? "on" : ""}" role="tab" aria-selected="${k === "glucose"}">Blutzucker</button></div>
-    <form id="sr-vf" class="sr-form" novalidate>
-      ${k === "bp" ? `<div class="sr-bp"><label><span>Oben</span><input name="v1" inputmode="numeric" pattern="[0-9]*" maxlength="3" autocomplete="off" aria-label="Oberer Wert"></label><i aria-hidden="true">/</i><label><span>Unten</span><input name="v2" inputmode="numeric" pattern="[0-9]*" maxlength="3" autocomplete="off" aria-label="Unterer Wert"></label></div>
-        <label class="sr-one"><span>Puls <small>(wenn angezeigt)</small></span><input name="pulse" inputmode="numeric" pattern="[0-9]*" maxlength="3" autocomplete="off"></label>`
-      : `<label class="sr-one"><span>Zucker in ${gluU()}</span><input name="v1" inputmode="decimal" maxlength="5" autocomplete="off"></label>
-        <div class="sr-ctx">${["fasting", "before_meal", "after_meal", "bedtime"].map((c) => `<label><input type="radio" name="context" value="${c}"><span>${GCTX[c]}</span></label>`).join("")}</div>`}
-      <p class="err" role="alert"></p><button class="sr-btn big" type="submit">${ICON.check}<span>Speichern</span></button></form>
-    ${last.length ? `<h2 class="sr-h">Zuletzt</h2><div class="sr-list">${last.map((v) => `<div class="sr-mini"><b>${vMain(v)}</b> ${esc(vUnit(v.kind))}${v.pulse ? ` · Puls ${v.pulse}` : ""} <small>${shortDay(isoDay(v.measured_at))}, ${hm(v.measured_at)} Uhr</small></div>`).join("")}</div>` : ""}`;
-}
 function srCall(s) {
   const cs = srCalls(s.id);
   return `<h1 class="sr-title">📞 Anrufen</h1><p class="sr-sub">Tippe auf einen Namen – das Telefon wählt.</p>
@@ -1180,8 +1147,11 @@ function srSos(s) { const c = sosData(s.id); return c ? sosHtml(c, { offline: tr
 function renderSenior(r) {
   const s = senior(srSid());
   if (r.page === "notfall") { history.replaceState(null, "", "#/"); r = { page: "home" }; }
+  if (r.page === "werte" || r.page === "medikamente" || r.page === "bericht" || (r.page === "s" && r.id === "mess")) {
+    history.replaceState(null, "", "#/"); r = { page: "home" };
+  }
   const sub = r.page === "s" ? r.id : "home";
-  const pages = { home: srHome, med: srMeds, heute: srToday, wie: srFeel, mess: srMeasure, ruf: srCall };
+  const pages = { home: srHome, med: srMeds, heute: srToday, wie: srFeel, ruf: srCall };
   const pg = s && pages[sub] ? sub : "home";
   if (r.page !== "home" && r.page !== "s") { history.replaceState(null, "", "#/"); }
   const from = lastPage, same = lastPage === location.hash;
@@ -1235,16 +1205,6 @@ function bindSenior(pg, s) {
   const root = $("#page");
   if ($("#sr-help")) $("#sr-help").onclick = () => srHelp(s);
   bindPlanNotes(root);
-  $$("[data-give]", root).forEach((b) => (b.onclick = async () => {
-    const [medication_id, day, slot] = b.dataset.give.split("|");
-    const r = await busy(b, () => call("dose_give", { medication_id, day, slot })).catch(() => null);
-    if (r?.dose) { S.D.doses = S.D.doses.filter((d) => d.id !== r.dose.id).concat(r.dose); toast("Eingetragen ✓ Gut gemacht!"); render(true); }
-    reload().catch(() => {});
-  }));
-  $$("[data-undo]", root).forEach((b) => (b.onclick = async () => {
-    if (!(await confirmSheet("Zurücknehmen?", "Das Medikament gilt dann wieder als nicht genommen.", "Zurücknehmen", false))) return;
-    await busy(null, () => call("dose_undo", { id: b.dataset.undo })).catch(() => {}); await reload();
-  }));
   $$("[data-feel]", root).forEach((b) => (b.onclick = async () => {
     const r = await busy(b, () => call("care_add", { senior_id: s.id, kind: b.dataset.feel, note: "" })).catch(() => null);
     if (r?.entry) { S.D.care = [r.entry, ...(S.D.care || [])]; toast("Danke! Deine Familie sieht es im Tagebuch."); render(true); }
@@ -1256,27 +1216,7 @@ function bindSenior(pg, s) {
     if (r?.entry) { S.D.care = [r.entry, ...(S.D.care || [])]; toast("Gesendet ✓"); render(true); }
   };
   $$("[data-sk]", root).forEach((b) => (b.onclick = () => { S.srKind = b.dataset.sk; render(true); }));
-  if ($("#sr-vf")) $("#sr-vf").onsubmit = async (e) => {
-    e.preventDefault();
-    const f = fd(e.target), k = S.srKind || "bp", el = $(".err", e.target), mm = gluMmol();
-    const num = (x) => (x == null || String(x).trim() === "" ? null : Number(String(x).replace(",", ".")));
-    let v1 = num(f.v1); const v2 = num(f.v2), pulse = num(f.pulse);
-    const bad = (m, n) => { el.textContent = m; e.target.querySelector(`[name=${n}]`)?.focus(); };
-    if (v1 == null || !isFinite(v1)) return bad(k === "bp" ? "Bitte den oberen Wert eintragen" : "Bitte den Zuckerwert eintragen", "v1");
-    if (k === "glucose" && mm) v1 = Math.round(v1 * MMOL);
-    const R = k === "bp" ? [50, 260] : [10, 700];
-    if (v1 < R[0] || v1 > R[1]) return bad(k === "glucose" && mm ? `Bitte einen Wert zwischen ${fmtN(R[0] / MMOL, 1)} und ${fmtN(R[1] / MMOL, 1)} eintragen` : `Bitte einen Wert zwischen ${R[0]} und ${R[1]} eintragen`, "v1");
-    if (k === "bp") { if (v2 == null || !isFinite(v2)) return bad("Bitte den unteren Wert eintragen", "v2"); if (v2 < 30 || v2 > 160) return bad("Unterer Wert: bitte zwischen 30 und 160", "v2"); if (v1 <= v2) return bad("Der obere Wert muss größer als der untere sein", "v1"); }
-    if (pulse != null && (!isFinite(pulse) || pulse < 25 || pulse > 230)) return bad("Puls: bitte zwischen 25 und 230", "pulse");
-    if (k === "glucose" && !f.context) { el.textContent = "Bitte antippen, wann gemessen wurde"; return; }
-    el.textContent = "";
-    const r = await busy(e.target.querySelector("[type=submit]"), () => call("vital_save", { senior_id: s.id, kind: k, v1, v2: k === "bp" ? v2 : null, pulse: k === "bp" ? pulse : null, context: k === "glucose" ? f.context : null, note: "", measured_at: new Date().toISOString() }), true).catch((er) => { el.textContent = er.message; return null; });
-    if (r?.vital) {
-      S.D.vitals = [r.vital, ...(S.D.vitals || []).filter((v) => v.id !== r.vital.id)];
-      toast(`Gespeichert ✓ ${vMain(r.vital)} ${vUnit(k)}`, 3200); render(true);
-    }
-  };
-  $$("[data-act]", root).forEach((b) => (b.onclick = () => act(b.dataset.act, b)));
+  $$("[data-act]", root).forEach((b) => (b.onclick = () => act(b.dataset.act, b)));  $$("[data-act]", root).forEach((b) => (b.onclick = () => act(b.dataset.act, b)));
 }
 window.__pfSr = { on: () => isSenior() };
 
@@ -1362,7 +1302,10 @@ function noteRow(x) {
   const c = NOTE_COLORS[Number(x.n.color) || 0] || NOTE_COLORS[0];
   const who = x.done ? `Erledigt${x.done.done_by ? " · " + (x.done.done_by === S.uid ? "du" : nmPlain(x.done.done_by)) : ""}` : (x.n.category || "Notiz");
   const key = `${x.n.id}|${x.day}|${x.slot}`;
-  return `<div class="ro nnote" style="--nc:${c}"><span class="tm">${esc(x.slot || "–")}</span><div class="tt"><b>${esc(x.n.title)}</b></div><span class="ncat">${esc(who)}</span>${x.done ? `<button type="button" class="ncheck on" data-nundo="${key}">Zurück</button>` : `<button type="button" class="ncheck" data-ndone="${key}">Erledigt</button>`}</div>`;
+  const btn = x.done
+    ? `<button type="button" class="ncheck on" data-nundo="${key}" aria-label="Zurücknehmen">${ICON.check}</button>`
+    : `<button type="button" class="ncheck" data-ndone="${key}" aria-label="Erledigt">${ICON.check}</button>`;
+  return `<div class="ro nnote" style="--nc:${c}"><span class="tm">${esc(x.slot || "–")}</span><div class="tt"><b>${esc(x.n.title)}</b></div><span class="ncat">${esc(who)}</span>${btn}</div>`;
 }
 function noteCard(n) {
   const c = NOTE_COLORS[Number(n.color) || 0] || NOTE_COLORS[0];
@@ -1449,7 +1392,7 @@ function render(soft = false) {
   if (isSenior()) return renderSenior(r);
   // Alte Adressen (Push-Links, Lesezeichen) bleiben gültig: #/aufgaben[/id], #/kalender[/id], #/uebergabe[/id];
   // Chat und Familie gibt es nicht mehr als Reiter → Startseite bzw. Einstellungen (Kürzel oben rechts)
-  // Der Plan (Aufgaben + Termine) steht jetzt auf der Startseite unter den Medikamenten → #/plan, #/aufgaben, #/kalender führen dorthin
+  // Der Plan (Aufgaben + Termine) steht jetzt auf der Startseite → #/plan, #/aufgaben, #/kalender führen dorthin
   if (r.page === "aufgaben" || r.page === "kalender" || r.page === "plan") {
     const t = r.page === "aufgaben" && r.id && S.D.tasks.some((x) => x.id === r.id) ? r.id : null, a = r.page === "kalender" && r.id && S.D.appts.some((x) => x.id === r.id) ? r.id : null;
     history.replaceState(null, "", "#/"); render(soft);
@@ -1467,7 +1410,7 @@ function render(soft = false) {
   if (r.page === "tagebuch" && r.id) { const J = jState(); if (senior(r.id)) { J.sen = r.id; J.view = "day"; } else if (/^\d{4}-\d{2}-\d{2}$/.test(r.id)) { J.day = r.id > today() ? today() : r.id; J.view = "day"; } history.replaceState(null, "", "#/tagebuch"); return render(soft); }
   const pages = { home: pageHome, notizen: pageNotes, tagebuch: pageJournal, kontakte: pageContacts, person: pageSenior, uebergabe: pageHandoffPick };
   const pg = pages[r.page] ? r.page : "home";
-  const navKey = pg === "person" || pg === "uebergabe" || pg === "medikamente" ? "home" : pg;
+  const navKey = pg === "person" || pg === "uebergabe" ? "home" : pg;
   const from = lastPage;
   const f = fam();
   const same = soft && lastPage === location.hash;
@@ -1858,306 +1801,6 @@ function apptForm(a = {}, preset = {}) {
   };
 }
 
-// ---------- Medikamente ----------
-// Einnahmen eines Tages aus den Uhrzeiten der Medikamente + eingetragenen Gaben (pf_med_doses)
-function medDoses(day = today(), sid = null) {
-  const out = [], now = Date.now();
-  for (const med of S.D.meds || []) {
-    if (sid && med.senior_id !== sid) continue;
-    if (!sid && !inFocus(med.senior_id)) continue; // übernommen → nur die eigene(n) Person(en)
-    for (const slot of med.times || []) {
-      const sched = new Date(`${day}T${slot}:00`).getTime();
-      const dose = (S.D.doses || []).find((d) => d.medication_id === med.id && d.day === day && d.slot === slot);
-      const deadline = sched + MED_GRACE_MIN * 60000;
-      const status = dose?.given_at ? "given" : dose?.missed_notified_at || (now > deadline && deadline > new Date(med.created_at).getTime()) ? "missed" : "open";
-      out.push({ med, slot, day, sched, dose, status });
-    }
-  }
-  return out.sort((a, b) => a.slot.localeCompare(b.slot) || a.med.name.localeCompare(b.med.name));
-}
-const medLabel = (m) => esc(m.name) + (m.dosage ? ` <span class="d-dos">${esc(m.dosage)}</span>` : "");
-function doseRow(x, { noSenior } = {}) {
-  const mine = x.dose?.given_by === S.uid, soon = x.sched - Date.now();
-  const st = x.status === "given" ? (canDoer(x.dose.given_by) ? `<button type="button" class="d-st ok doer" data-doer="dose:${x.dose.id}" aria-label="Gegeben von ${esc(doerPlain(x.dose, x.dose.given_by))} – ändern">✓ ${doerHtml(x.dose, x.dose.given_by, { plain: true })} · ${hm(x.dose.given_at)}</button>` : `<span class="d-st ok">✓ ${doerHtml(x.dose, x.dose.given_by, { plain: true })} · ${hm(x.dose.given_at)}</span>`)
-    : x.status === "missed" ? `<span class="d-st bad">Verpasst – noch nicht gegeben</span>`
-    : `<span class="d-st">${soon > 0 && soon < 3 * 3600e3 ? `in ${soon < 3600e3 ? Math.round(soon / 60000) + " Min." : Math.round(soon / 3600e3) + " Std."}` : soon > 0 ? "Offen" : "Jetzt fällig"}</span>`;
-  const btn = x.status === "given" ? (mine || isAdmin() ? `<button class="link small" data-undo="${x.dose.id}" aria-label="Gabe zurücknehmen">Zurück</button>` : "")
-    : `<button class="btn small give" data-give="${x.med.id}|${x.day}|${x.slot}">${ICON.check} Gegeben</button>`;
-  return `<div class="dose ${x.status}" data-fk="d:${x.med.id}|${x.slot}"><div class="d-time"><b>${x.slot}</b><small>Uhr</small></div>
-    <div class="d-body"><b class="d-name">${medLabel(x.med)}</b>${noSenior || !multiSen() ? "" : `<span class="d-who">${sDot(x.med.senior_id)}</span>`}${st}</div>${btn}</div>`;
-}
-function bindDoses(root) {
-  $$("[data-give]", root).forEach((b) => (b.onclick = async (e) => {
-    e.stopPropagation();
-    const [medication_id, day, slot] = b.dataset.give.split("|");
-    // nachträglich: war zur Fälligkeit jemand anderes zuständig (Pflegedienst-Einsatz / Übernahme)? → erst fragen, wer es gemacht hat
-    const med = (S.D.meds || []).find((m) => m.id === medication_id), rp = med && respFor(med.senior_id, new Date(`${day}T${slot}:00`).getTime());
-    let pick = null;
-    if (rp) { pick = await whoSheet(rp, med.senior_id, med.name, slot); if (!pick) return; }
-    const r = await busy(b, () => call("dose_give", { medication_id, day, slot, ...(pick ? { done_by: pick.by } : {}) })).catch(() => null);
-    if (r?.dose) { S.D.doses = S.D.doses.filter((d) => d.id !== r.dose.id).concat(r.dose); undoToast("Als gegeben eingetragen", null, 7000, doerChip("dose", r.dose.id, pick)); render(true); }
-    reload().catch(() => {});
-  }));
-  $$("[data-undo]", root).forEach((b) => (b.onclick = async (e) => {
-    e.stopPropagation();
-    if (!(await confirmSheet("Gabe zurücknehmen?", "Die Einnahme gilt dann wieder als offen.", "Zurücknehmen", false))) return;
-    await busy(null, () => call("dose_undo", { id: b.dataset.undo })).catch(() => {}); await reload();
-  }));
-  $$("[data-med]", root).forEach((b) => (b.onclick = () => medForm((S.D.meds || []).find((m) => m.id === b.dataset.med))));
-}
-function medForm(m, preset = {}) {
-  m = m || { senior_id: preset.senior_id || visSen()[0]?.id, times: ["08:00"] };
-  let times = [...m.times];
-  const { sh, close } = openSheet(`<h2>${m.id ? "Medikament bearbeiten" : "Medikament hinzufügen"}</h2>
-    <form id="mf" class="form">
-      <label class="f" for="mf-n">Medikament</label><input class="inp" id="mf-n" name="name" required maxlength="80" value="${esc(m.name || "")}" placeholder="z. B. Ramipril">
-      <label class="f" for="mf-d">Dosierung (optional)</label><input class="inp" id="mf-d" name="dosage" maxlength="80" value="${esc(m.dosage || "")}" placeholder="z. B. 5 mg · 1 Tablette">
-      <label class="f" for="mf-s">Für</label><select class="inp" id="mf-s" name="senior_id" required>${(m.id ? S.D.seniors : visSen()).map((s) => `<option value="${s.id}" ${s.id === m.senior_id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>
-      <label class="f">Uhrzeiten (täglich)</label><div class="times" id="mf-t"></div>
-      <button type="button" class="btn soft small" id="mf-add">${ICON.plus} Uhrzeit</button>
-      <label class="f" for="mf-x">Hinweis (optional)</label><input class="inp" id="mf-x" name="notes" maxlength="500" value="${esc(m.notes || "")}" placeholder="z. B. mit Essen, liegt in der Wochenbox">
-      <p class="hint small">Wird eine Einnahme ${MED_GRACE_MIN} Min. nach der Uhrzeit nicht als gegeben markiert, erscheint ein Hinweis im Tagebuch und es gibt eine Push-Nachricht.</p>
-      <p class="err" id="mf-e"></p>
-      <div class="btns">${m.id ? `<button type="button" class="btn ghost danger-t" id="mf-del">Löschen</button>` : `<button type="button" class="btn ghost" data-close>Abbrechen</button>`}<button class="btn" type="submit">Speichern</button></div>
-    </form>`);
-  const drawT = () => {
-    $("#mf-t", sh).innerHTML = times.map((t, i) => `<span class="tm"><input class="inp" type="time" value="${t}" data-i="${i}" aria-label="Uhrzeit ${i + 1}" required>${times.length > 1 ? `<button type="button" class="x" data-rm="${i}" aria-label="Uhrzeit entfernen">×</button>` : ""}</span>`).join("");
-    $$("#mf-t input", sh).forEach((x) => (x.onchange = () => (times[x.dataset.i] = x.value)));
-    $$("#mf-t [data-rm]", sh).forEach((x) => (x.onclick = () => { times.splice(Number(x.dataset.rm), 1); drawT(); }));
-  };
-  drawT();
-  $("#mf-add", sh).onclick = () => { if (times.length < 8) { times.push(times.length ? "20:00" : "08:00"); drawT(); } };
-  $("#mf", sh).onsubmit = async (e) => {
-    e.preventDefault(); const v = fd(e.target);
-    const r = await busy(e.target.querySelector("[type=submit]"), () => call("med_save", { id: m.id, ...v, times: times.filter(Boolean) })).catch((er) => { $("#mf-e", sh).textContent = er.message; return null; });
-    if (r) { close(); toast("Gespeichert"); await reload(); }
-  };
-  if ($("#mf-del", sh)) $("#mf-del", sh).onclick = async () => { if (await confirmSheet(`${m.name} löschen?`, "Das Medikament und seine eingetragenen Gaben werden entfernt.")) { close(); await busy(null, () => call("med_delete", { id: m.id })).catch(() => {}); await reload(); } };
-}
-function medList(sid, withName = null) {
-  const ms = (S.D.meds || []).filter((m) => m.senior_id === sid);
-  return `<section><div class="sec-h">${withName ? `<h2 class="hi">${sAva(withName, "sm")}<span>${esc(withName.name)}</span></h2>` : h2i("med", "Medikamentenplan")}</div>
-    ${ms.length ? `<div class="list">${ms.map((m) => `<button class="med" data-med="${m.id}">${sico("med", "lg")}<span class="m-b"><b>${medLabel(m)}</b><span class="m-times">${m.times.map((t) => `<i>${t}</i>`).join("")}</span>${m.notes ? `<small class="muted">${esc(m.notes)}</small>` : ""}</span><span class="chev">${ICON.chev}</span></button>`).join("")}</div>` : '<p class="muted small">Noch keine Medikamente eingetragen.</p>'}
-    <button class="btn block soft" data-act="new-med" data-sid="${sid}">${ICON.plus} Medikament</button></section>`;
-}
-// Vollständiger Tagesablauf: alle Einnahmen von heute chronologisch – gegeben (wer, wann), offen, verpasst
-function dayList(sid = null) {
-  const ds = medDoses(today(), sid); if (!ds.length) return "";
-  const out = []; let last = -1;
-  for (const x of ds) {
-    const h = Number(x.slot.slice(0, 2)), part = h < 11 ? 0 : h < 14 ? 1 : h < 18 ? 2 : 3;
-    if (part !== last) { out.push(`<h3 class="grp dpart">${["Morgens", "Mittags", "Nachmittags", "Abends"][part]}</h3>`); last = part; }
-    out.push(doseRow(x, { noSenior: !!sid }));
-  }
-  return `<section class="daylist" id="daylist"><div class="sec-h">${h2i("med", "Tagesablauf heute")}<span class="muted small">${ds.length} ${ds.length === 1 ? "Einnahme" : "Einnahmen"}</span></div><div class="list">${out.join("")}</div></section>`;
-}
-// Kreisdiagramm (Entwurf mock_03): gegeben / geplant
-function ringSvg(done, total, size, ok, stroke, key = "", alert = false) {
-  const r = (size - stroke) / 2 - 1, c = 2 * Math.PI * r, f = total ? Math.min(1, done / total) : 0;
-  const col = ok ? "#2D7350" : alert ? "#D23C47" : "#0F6B63";
-  const track = ok ? "rgba(45,115,80,.16)" : alert ? "rgba(210,60,71,.14)" : "rgba(15,107,99,.16)";
-  return `<svg viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" aria-hidden="true"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${track}" stroke-width="${stroke}"/><circle class="rv" ${key ? `data-rk="${key}"` : ""} cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${col}" stroke-width="${stroke}" stroke-linecap="round" style="stroke-dasharray:${(c * f).toFixed(1)} ${c.toFixed(1)}"/></svg>`;
-}
-const medStats = (ds) => ({ total: ds.length, given: ds.filter((x) => x.status === "given").length, missed: ds.filter((x) => x.status === "missed").length });
-const openDoses = (ds) => ds.filter((x) => x.status !== "given").sort((a, b) => (a.status === "missed" ? 0 : 1) - (b.status === "missed" ? 0 : 1) || a.slot.localeCompare(b.slot));
-// Nächste Einnahme morgen (für „Morgen um 08:00 geht es weiter“)
-const firstSlotTomorrow = (sid) => { const xs = (S.D.meds || []).filter((m) => !sid || m.senior_id === sid).flatMap((m) => m.times || []).sort(); return xs[0] || ""; };
-// Mini-Kachel auf der Startseite (Ring + nächste Einnahme + „Gegeben“)
-function medMini(sid = null) {
-  const ds = medDoses(today(), sid); if (!ds.length) return "";
-  const st = medStats(ds), ok = st.given === st.total, nx = openDoses(ds)[0], key = "mini" + (sid || "");
-  return `<section class="medmini ${ok ? "ok" : ""} ${st.missed ? "bad" : ""}" data-go="#/medikamente" role="link" tabindex="0" aria-label="Medikamente: ${st.given} von ${st.total} gegeben">
-    <div class="ring sm">${ringSvg(st.given, st.total, 64, ok, 7, key, !!st.missed)}<div class="ring-c">${ok ? `<span class="okc">${ICON.check}</span>` : `<b>${st.given}</b><small>/${st.total}</small>`}</div></div>
-    <div class="mm-b"><b>Medikamente</b>${ok ? `<small class="ok-t">Alle ${st.total} für heute gegeben ✓</small>` : `<small class="${nx.status === "missed" ? "danger-t" : ""}">${nx.status === "missed" ? "Verpasst" : "Nächste"}: <b>${nx.slot}</b> ${esc(nx.med.name)}${!sid && multiSen() ? " · " + esc(senior(nx.med.senior_id)?.name || "") : ""}</small>`}</div>
-    ${ok ? `<span class="chev">${ICON.chev}</span>` : `<button class="btn small give" data-give="${nx.med.id}|${nx.day}|${nx.slot}">${ICON.check} Gegeben</button>`}</section>`;
-}
-// Große Ring-Kachel (Seite „Medikamente“ und Person › Medikamente)
-function ringTile(sid = null, { summary = false } = {}) {
-  const ds = medDoses(today(), sid); if (!ds.length) return "";
-  const st = medStats(ds), ok = st.given === st.total, open = openDoses(ds), key = "big" + (sid || "");
-  const per = sid ? [] : visSen().map((s) => ({ s, ...medStats(medDoses(today(), s.id)) })).filter((x) => x.total);
-  const tm = firstSlotTomorrow(sid);
-  return `<section class="ringtile ${ok ? "ok" : ""} ${st.missed ? "bad" : ""}">
-    <div class="rt-top"><div class="ring">${ringSvg(st.given, st.total, 132, ok, 12, key, !!st.missed)}<div class="ring-c">${ok ? `<span class="okc big">${ICON.check}</span><small>alles gegeben</small>` : `<b>${st.given}<span>/${st.total}</span></b><small>gegeben</small>`}</div></div>
-      <div class="rside"><h2>${ok ? "Alles gegeben" : st.missed ? `${st.missed} verpasst` : `Noch ${st.total - st.given} offen`}</h2>
-        ${per.length > 1 ? `<div class="minis">${per.map((x) => `<div class="mini">${sAva(x.s, "xs")}<span class="bar"><i style="width:${Math.round((x.given / x.total) * 100)}%;background:${sTone(x.s).c}"></i></span><small>${x.given}/${x.total}</small></div>`).join("")}</div>` : `<p class="muted small">${st.given} von ${st.total} Einnahmen heute</p>`}</div></div>
-    ${summary ? (ok ? `<p class="okmsg">🌿 Danke euch!${tm ? ` Morgen um ${tm} Uhr geht es weiter.` : ""}</p>` : "") : ok ? `<p class="okmsg">🌿 Danke euch!${tm ? ` Morgen um ${tm} Uhr geht es weiter.` : ""}</p>` : `<div class="nextd-list">${open.map((x) => `<div class="nextd ${x.status}" data-fk="d:${x.med.id}|${x.slot}"><span class="nt"><b>${x.slot}</b><small>${x.status === "missed" ? "verpasst" : "Uhr"}</small></span><span class="nb"><b>${medLabel(x.med)}</b>${sid ? "" : sChip(x.med.senior_id)}</span><button class="btn small give" data-give="${x.med.id}|${x.day}|${x.slot}">${ICON.check} Gegeben</button></div>`).join("")}</div>`}
-    ${st.given && !summary ? `<details class="gdone-l"${ok ? " open" : ""}><summary>Gegeben (${st.given})</summary>${ds.filter((x) => x.status === "given").map((x) => `<div class="gdone">${ICON.check}<span><b>${x.slot}</b> ${esc(x.med.name)}${sid ? "" : " · " + esc(senior(x.med.senior_id)?.name || "")}<small> – ${doerHtml(x.dose, x.dose.given_by, { plain: true })}, ${hm(x.dose.given_at)}</small></span>${x.dose.given_by === S.uid || isAdmin() ? `<button class="link small" data-undo="${x.dose.id}" aria-label="Gabe zurücknehmen">Zurück</button>` : ""}</div>`).join("")}</details>` : ""}
-  </section>`;
-}
-function pageMeds() {
-  const has = (S.D.meds || []).length;
-  return `<a href="#/" class="back">${ICON.back} Heute</a><div class="page-h"><h1>Medikamente</h1><p class="muted">${new Date().toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" })}</p></div>
-    ${ringTile(null, { summary: true }) || emptyBox("med", has ? "Heute sind keine Einnahmen geplant." : "Noch keine Medikamente eingetragen.")}
-    ${dayList()}
-    ${visSen().map((s) => medList(s.id, s)).join("") || `<div class="card empty"><p>Lege zuerst eine Person an.</p><button class="btn" data-act="add-senior">Person anlegen</button></div>`}${fabCtx("new-med-any", "Medikament")}`;
-}
-// ---------- Werte: Blutdruck, Blutzucker, Gewicht, Temperatur, Sauerstoff ----------
-// Nur zum Festhalten für die Familie. Keine Einordnung, keine Zielbereiche, keine Warnfarben.
-const VK = {
-  bp: { n: "Blutdruck", u: "mmHg", i: "vit" }, glucose: { n: "Blutzucker", u: "mg/dl", i: "drop" },
-  weight: { n: "Gewicht", u: "kg", i: "scale", d: 1 }, temp: { n: "Temperatur", u: "°C", i: "thermo", d: 1 }, spo2: { n: "Sauerstoff", u: "% SpO₂", i: "o2" },
-};
-const VORDER = ["bp", "glucose", "weight", "temp", "spo2"];
-const GCTX = { fasting: "nüchtern", before_meal: "vor dem Essen", after_meal: "nach dem Essen", bedtime: "vor dem Schlafen", other: "sonstiges" };
-const MMOL = 18.016;
-const gluMmol = () => localStorage.getItem("pf-glu-unit") === "mmol";
-const gluU = () => (gluMmol() ? "mmol/l" : "mg/dl");
-const gluShow = (mg) => (gluMmol() ? fmtN(mg / MMOL, 1) : fmtN(mg, 0));
-const fmtN = (n, d = 0) => Number(n).toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d });
-const vSid = () => (S.vSen && senior(S.vSen) && inFocus(S.vSen) ? S.vSen : visSen()[0]?.id || "");
-const vOf = (sid, kind) => (S.D.vitals || []).filter((v) => v.senior_id === sid && v.kind === kind).sort((a, b) => b.measured_at.localeCompare(a.measured_at));
-const vUnit = (k) => (k === "glucose" ? gluU() : VK[k].u);
-const vMain = (v) => v.kind === "bp" ? `${fmtN(v.v1)}/${fmtN(v.v2)}` : v.kind === "glucose" ? gluShow(v.v1) : fmtN(v.v1, VK[v.kind].d || 0);
-const vText = (v) => `${vMain(v)} ${vUnit(v.kind)}${v.pulse ? ` · Puls ${v.pulse}` : ""}${v.kind === "glucose" && v.context ? ` · ${GCTX[v.context]}` : ""}`;
-const gluKey = (ctx) => (ctx === "fasting" || ctx === "before_meal" ? "glu_pre" : "glu_post");
-// Keine medizinische Einordnung: Werte werden nur erfasst und angezeigt.
-const vWhen = (iso) => { const d = isoDay(iso), t = today(); return `${d === t ? "heute" : d === addDays(t, -1) ? "gestern" : parseD(d).toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "numeric" })}, ${hm(iso)}`; };
-const vWho = (id) => (id === S.uid ? "du" : id ? nmPlain(id) : "");
-const vIco = (k, size = "") => `<span class="sico k-vit ${size}" aria-hidden="true">${ICON[VK[k].i]}</span>`;
-const vConv = (kind, y) => (kind === "glucose" && gluMmol() ? y / MMOL : y);
-function vChart(sid, kind, days, { w = 340, h = 170, spark = false } = {}) {
-  const since = Date.now() - days * 864e5, xs = vOf(sid, kind).filter((v) => new Date(v.measured_at).getTime() >= since).reverse();
-  const series = kind === "bp" ? [xs.map((v) => [v, v.v1]), xs.map((v) => [v, v.v2])] : [xs.map((v) => [v, vConv(kind, Number(v.v1))])];
-  const ys = series.flat().map((p) => p[1]);
-  if (!xs.length) return spark ? `<svg class="vspark" viewBox="0 0 ${w} ${h}" aria-hidden="true"><path d="M2 ${h / 2}H${w - 2}" class="sp-empty"/></svg>` : `<div class="vchart-empty muted small">In diesem Zeitraum wurde nichts eingetragen.</div>`;
-  let lo = Math.min(...ys), hi = Math.max(...ys); const padY = Math.max((hi - lo) * 0.12, kind === "temp" ? 0.2 : kind === "weight" ? 0.5 : 3); lo -= padY; hi += padY;
-  const L = spark ? 2 : 34, R = spark ? 2 : 8, Tp = spark ? 3 : 10, B = spark ? 3 : 24;
-  const t0 = spark ? new Date(xs[0].measured_at).getTime() : since, t1 = Date.now();
-  const X = (t) => L + ((t - t0) / Math.max(1, t1 - t0)) * (w - L - R), Y = (y) => Tp + (1 - (y - lo) / (hi - lo)) * (h - Tp - B);
-  let g = "";
-  if (!spark) {
-    const fmtY = (y) => fmtN(y, kind === "temp" || (kind === "glucose" && gluMmol()) || kind === "weight" ? 1 : 0);
-    for (let i = 0; i <= 3; i++) { const y = lo + ((hi - lo) * i) / 3; g += `<text class="vax" x="${L - 6}" y="${(Y(y) + 4).toFixed(1)}" text-anchor="end">${fmtY(y)}</text><path class="vgl" d="M${L} ${Y(y).toFixed(1)}H${w - R}"/>`; }
-    const ticks = days <= 7 ? 7 : 4;
-    for (let i = 0; i <= ticks; i++) { if (days <= 7 && i === 0) continue; const t = t0 + ((t1 - t0) * i) / ticks, d = new Date(t); g += `<text class="vax" x="${X(t).toFixed(1)}" y="${h - 6}" text-anchor="${i === ticks ? "end" : "middle"}">${days <= 7 ? d.toLocaleDateString("de-DE", { weekday: "short" }) : d.toLocaleDateString("de-DE", { day: "numeric", month: "numeric" })}</text>`; }
-  }
-  series.forEach((pts, si) => {
-    const d = pts.map(([v, y], i) => `${i ? "L" : "M"}${X(new Date(v.measured_at).getTime()).toFixed(1)} ${Y(y).toFixed(1)}`).join("");
-    g += `<path class="vline ${si ? "l2" : ""}" d="${d}"/>`;
-    if (!spark || pts.length < 40) g += pts.map(([v, y]) => `<circle class="vdot ${si ? "l2" : ""}" cx="${X(new Date(v.measured_at).getTime()).toFixed(1)}" cy="${Y(y).toFixed(1)}" r="${spark ? 1.6 : pts.length > 60 ? 2.2 : 3.2}"/>`).join("");
-  });
-  return `<svg class="${spark ? "vspark" : "vchart"}" viewBox="0 0 ${w} ${h}" ${spark ? 'aria-hidden="true"' : `role="img" aria-label="${esc(VK[kind].n)}: ${xs.length} Messungen in ${days} Tagen"`} preserveAspectRatio="none">${g}</svg>`;
-}
-function vTile(sid, kind, big) {
-  const xs = vOf(sid, kind), v = xs[0];
-  if (!v) return `<button class="vtile ${big ? "big" : ""} empty" data-act="new-vital" data-sid="${sid}" data-kind="${kind}"><span class="vt-h">${vIco(kind, big ? "" : "sm")}<b>${VK[kind].n}</b></span><span class="vt-e muted small">${ICON.plus} Ersten Wert eintragen</span></button>`;
-  const n7 = xs.filter((x) => new Date(x.measured_at).getTime() > Date.now() - 7 * 864e5).length;
-  return `<button class="vtile ${big ? "big" : ""}" data-vital="${kind}" data-sid="${sid}" aria-label="${esc(VK[kind].n)}: ${esc(vText(v))}, ${esc(vWhen(v.measured_at))} – Verlauf öffnen">
-    <span class="vt-h">${vIco(kind, big ? "" : "sm")}<b>${VK[kind].n}</b>${big ? `<span class="chev">${ICON.chev}</span>` : ""}</span>
-    <span class="vt-v"><b>${vMain(v)}</b><small>${vUnit(kind)}</small></span>
-    ${big ? `<span class="vt-x">${v.pulse ? `Puls ${v.pulse}` : ""}${v.kind === "glucose" && v.context ? GCTX[v.context] : ""}</span>` : ""}
-    ${big ? vChart(sid, kind, 14, { w: 150, h: 34, spark: true }) : ""}
-    <span class="vt-m">${esc(vWhen(v.measured_at))}${v.created_by ? ` · ${isCarer(v) ? "Pflegedienst" : esc(vWho(doerUid(v, v.created_by)))}` : ""}${big && n7 > 1 ? ` · ${n7}× in 7 Tagen` : ""}</span></button>`;
-}
-const VNOTE = `<p class="vnote">${ICON.shield}<span>Zum Festhalten und Teilen in der Familie. Die App bewertet die Zahlen nicht.</span></p>`;
-function pageVitals() {
-  if (!S.D.seniors.length) return `<div class="page-h"><h1 class="hi">${sico("vit")}<span>Werte</span></h1></div><div class="card empty">${sico("care", "lg c")}<h3>Für wen sorgt ihr?</h3><p class="muted">Lege zuerst eine Person an, dann könnt ihr Blutdruck, Zucker und mehr eintragen.</p><button class="btn" data-act="add-senior">Person anlegen</button></div>`;
-  const sid = vSid(), s = senior(sid);
-  const pchips = visSen().length > 1 ? `<div class="pchips" role="group" aria-label="Für wen?">${visSen().map((x) => `<button class="pchip ${sid === x.id ? "on" : ""}" data-vs="${x.id}" aria-pressed="${sid === x.id}" style="--pc:${sTone(x).c};--ps:${sTone(x).s};--pd:${sTone(x).d}">${sAva(x, "sm")}${esc(x.name)}</button>`).join("")}</div>` : "";
-  const glu = vOf(sid, "glucose").filter((v) => isoDay(v.measured_at) === today());
-  return `<div class="page-h"><h1 class="hi">${sico("vit")}<span>Werte</span></h1><p class="muted small">Blutdruck, Blutzucker und mehr – wer hat wann gemessen</p></div>${focusHint()}${pchips}
-    <div class="vgrid big">${vTile(sid, "bp", true)}${vTile(sid, "glucose", true)}</div>
-    ${glu.length ? `<div class="vday card"><span class="muted small">Zucker heute</span>${glu.slice().reverse().map((v) => `<span class="vchip"><b>${gluShow(v.v1)}</b><small>${hm(v.measured_at)} · ${GCTX[v.context || "other"]}</small></span>`).join("")}</div>` : ""}
-    <div class="vgrid sm">${vTile(sid, "weight")}${vTile(sid, "temp")}${vTile(sid, "spo2")}</div>
-    <button class="btn block" data-act="new-vital" data-sid="${sid}">${ICON.plus} Wert eintragen</button>
-    <button class="btn block soft rep-btn" data-act="report" data-sid="${sid}">${ICON.report}<span>Arzt-Bericht als PDF</span></button>
-    <div class="vlinks"><button class="link small" data-act="glu-unit">Zucker in ${gluU()}</button></div>
-    ${VNOTE}${fabCtx("new-vital", "Messen", sid)}`;
-}
-function vitalSheet(sid, kind) {
-  S.vRange = S.vRange || 30;
-  dynSheet((sh) => {
-    $$(":scope > :not(.grab)", sh).forEach((x) => x.remove());
-    const days = S.vRange, all = vOf(sid, kind), xs = all.filter((v) => new Date(v.measured_at).getTime() >= Date.now() - days * 864e5);
-    const avg = (f) => xs.length ? xs.reduce((a, v) => a + Number(f(v)), 0) / xs.length : 0;
-    const avgTxt = !xs.length ? "–" : kind === "bp" ? `${fmtN(avg((v) => v.v1))}/${fmtN(avg((v) => v.v2))}` : kind === "glucose" ? gluShow(avg((v) => v.v1)) : fmtN(avg((v) => v.v1), VK[kind].d || 0);
-    let lastD = "";
-    const rows = xs.map((v) => { const d = isoDay(v.measured_at), hd = d !== lastD ? `<h3 class="grp vdh">${esc(dayLabel(d, true))}</h3>` : ""; lastD = d; const can = v.created_by === S.uid || isAdmin();
-      return `${hd}<div class="vrow" ${can ? `data-vedit="${v.id}" role="button" tabindex="0"` : ""}><time>${hm(v.measured_at)}</time><span class="vr-b"><b>${vMain(v)} <small>${vUnit(kind)}</small></b><small class="muted">${[v.pulse ? `Puls ${v.pulse}` : "", kind === "glucose" ? GCTX[v.context || "other"] : "", isCarer(v) ? carerTag(v) : esc(vWho(doerUid(v, v.created_by))), v.note ? esc(v.note) : ""].filter(Boolean).join(" · ")}</small></span>${can ? `<span class="chev">${ICON.chev}</span>` : ""}</div>`; });
-    const box = document.createElement("div"); box.className = "vsheet";
-    box.innerHTML = `<div class="sheet-head row">${vIco(kind)}<div><h2>${VK[kind].n}</h2><p class="muted small">${esc(senior(sid)?.name || "")} · ${vUnit(kind)}</p></div></div>
-      <div class="seg small" role="group" aria-label="Zeitraum">${[7, 30, 90].map((d) => `<button data-vr="${d}" class="${d === days ? "on" : ""}" aria-pressed="${d === days}">${d} Tage</button>`).join("")}</div>
-      <div class="card vchart-c">${vChart(sid, kind, days)}${kind === "bp" ? `<p class="vleg"><i class="l1"></i>oben (systolisch) <i class="l2"></i>unten (diastolisch)</p>` : `<p class="vleg"><i class="l1"></i>Messwert</p>`}</div>
-      <div class="vstats"><span><small>Messungen</small><b>${xs.length}</b></span><span><small>Durchschnitt</small><b>${avgTxt}</b></span></div>
-      <div class="btns"><button class="btn" data-vadd>${ICON.plus} ${VK[kind].n} eintragen</button></div>
-      <section><div class="sec-h"><h2>Einträge</h2><span class="muted small">${days} Tage</span></div><div class="list vlist">${rows.length ? more(rows, 25) : `<p class="muted small">Noch keine Einträge in diesem Zeitraum.</p>`}</div></section>
-      ${VNOTE}<div class="btns"><button class="btn ghost" data-close>Schließen</button></div>`;
-    sh.appendChild(box);
-    $$("[data-vr]", box).forEach((b) => (b.onclick = () => { S.vRange = Number(b.dataset.vr); sheetRefresh?.(); }));
-    $$("[data-vedit]", box).forEach((b) => (b.onclick = () => vitalForm((S.D.vitals || []).find((v) => v.id === b.dataset.vedit))));
-    $("[data-vadd]", box).onclick = () => vitalForm(null, { senior_id: sid, kind });
-    $$("[data-close]", box).forEach((b) => (b.onclick = () => sh.__close()));
-  });
-}
-const localDT = (iso) => { const d = iso ? new Date(iso) : new Date(); return [ymd(d), `${pad(d.getHours())}:${pad(d.getMinutes())}`]; };
-function vitalForm(v, preset = {}) {
-  v = v || { senior_id: preset.senior_id || vSid(), kind: preset.kind || S.vLastKind || "bp", context: "" };
-  if (!senior(v.senior_id)) v.senior_id = visSen()[0]?.id;
-  let kind = v.kind;
-  const [d0, t0] = localDT(v.measured_at), mm = gluMmol();
-  const hr = new Date().getHours(), ctx0 = v.context || (hr < 10 ? "fasting" : hr >= 21 ? "bedtime" : "");
-  const own = !v.id || v.created_by === S.uid || isAdmin();
-  const { sh, close } = openSheet(`<h2>${v.id ? "Messwert bearbeiten" : "Wert eintragen"}</h2>
-    <form id="vf" class="form" novalidate>
-      ${v.id ? "" : `<label class="f">Was wurde gemessen?</label>
-      <div class="seg small wrap vkinds" id="vf-k" role="group" aria-label="Messart">${VORDER.map((k) => `<button type="button" data-vk="${k}" class="${k === kind ? "on" : ""}" aria-pressed="${k === kind}">${ICON[VK[k].i]} ${VK[k].n}</button>`).join("")}</div>`}
-      ${visSen().length > 1 ? `<label class="f" for="vf-sen">Bei wem?</label><select class="inp" id="vf-sen" name="senior_id">${visSen().map((s) => opt(s.id, s.name, s.id === v.senior_id)).join("")}</select>` : `<input type="hidden" name="senior_id" value="${v.senior_id}">`}
-      <div id="vf-f"></div>
-      <div class="grid2"><div><label class="f" for="vf-d">Datum</label><input class="inp" type="date" id="vf-d" name="day" value="${d0}" max="${today()}" required></div><div><label class="f" for="vf-t">Uhrzeit</label><input class="inp" type="time" id="vf-t" name="time" value="${t0}" required></div></div>
-      <label class="f" for="vf-n">Notiz (optional)</label><input class="inp" id="vf-n" name="note" maxlength="300" value="${esc(v.note || "")}" placeholder="z. B. nach dem Spaziergang, linker Arm" autocomplete="off">
-      ${own ? `<div id="vf-doer">${doerSeg(v.senior_id, doerKey(v))}</div>` : ""}
-      <p class="err" id="vf-e" role="alert"></p>
-      <div class="btns">${v.id && own ? `<button type="button" class="btn ghost danger-t" id="vf-del">Löschen</button>` : `<button type="button" class="btn ghost" data-close>Abbrechen</button>`}<button class="btn" type="submit">Speichern</button></div>
-    </form>`, "vform");
-  const num = (name, label, val, { dec = false, ph = "", req = true, unit = "" } = {}) => `<div class="vin"><label class="f" for="vf-${name}">${label}${req ? "" : " <span class=\"muted\">(optional)</span>"}</label><span class="inp-u"><input class="inp big" id="vf-${name}" name="${name}" type="text" inputmode="${dec ? "decimal" : "numeric"}" autocomplete="off" enterkeyhint="next" value="${val == null || val === "" ? "" : esc(String(val).replace(".", ","))}" placeholder="${ph}"><small>${unit}</small></span></div>`;
-  const drawF = () => {
-    const keep = (n) => $(`#vf-${n}`, sh)?.value;
-    const same = kind === v.kind, g = same && v.kind === "glucose" && v.v1 != null ? (mm ? fmtN(v.v1 / MMOL, 1) : String(Math.round(v.v1))) : "";
-    let html = "";
-    if (kind === "bp") html = `<div class="grid3">${num("v1", "Oben", keep("v1") ?? (same ? v.v1 : ""), { ph: "135", unit: "mmHg" })}${num("v2", "Unten", keep("v2") ?? (same ? v.v2 : ""), { ph: "85", unit: "mmHg" })}${num("pulse", "Puls", keep("pulse") ?? (same ? v.pulse : ""), { ph: "72", req: false, unit: "/min" })}</div>`;
-    else if (kind === "glucose") html = `${num("v1", "Blutzucker", g, { dec: mm, ph: mm ? "6,2" : "112", unit: gluU() })}
-      <label class="f">Wann gemessen?</label><div class="seg small wrap" id="vf-c" role="group" aria-label="Zeitpunkt der Messung">${Object.entries(GCTX).map(([k, l]) => `<button type="button" data-gc="${k}" class="${k === ctx0 ? "on" : ""}" aria-pressed="${k === ctx0}">${l}</button>`).join("")}</div><input type="hidden" name="context" value="${ctx0}">`;
-    else if (kind === "weight") html = num("v1", "Gewicht", same ? v.v1 : "", { dec: true, ph: "68,5", unit: "kg" });
-    else if (kind === "temp") html = num("v1", "Temperatur", same ? v.v1 : "", { dec: true, ph: "36,8", unit: "°C" });
-    else html = `<div class="grid2">${num("v1", "Sauerstoff", same ? v.v1 : "", { ph: "96", unit: "%" })}${num("pulse", "Puls", same ? v.pulse : "", { ph: "72", req: false, unit: "/min" })}</div>`;
-    $("#vf-f", sh).innerHTML = html;
-    $$("[data-gc]", sh).forEach((b) => (b.onclick = () => { $$("[data-gc]", sh).forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); }); $('[name="context"]', sh).value = b.dataset.gc; }));
-  };
-  drawF(); bindDoerSeg(sh);
-  $("#vf-sen", sh)?.addEventListener("change", (e) => { const box = $("#vf-doer", sh); if (box) { box.innerHTML = doerSeg(e.target.value, "self"); bindDoerSeg(box); } });
-  $$("[data-vk]", sh).forEach((b) => (b.onclick = () => { kind = b.dataset.vk; $$("[data-vk]", sh).forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); }); drawF(); }));
-  $("#vf", sh).onsubmit = async (e) => {
-    e.preventDefault(); const f = fd(e.target), el = $("#vf-e", sh);
-    const n = (x) => (x == null || String(x).trim() === "" ? null : Number(String(x).trim().replace(",", ".")));
-    let v1 = n(f.v1); const v2 = n(f.v2), pulse = n(f.pulse);
-    const bad = (m, id) => { el.textContent = m; $(`#vf-${id}`, sh)?.focus(); return false; };
-    if (v1 == null || !isFinite(v1)) return bad(kind === "bp" ? "Bitte den oberen Wert eintragen" : `Bitte ${kind === "glucose" ? "den Zuckerwert" : "einen Wert"} eintragen`, "v1");
-    if (kind === "glucose" && mm) v1 = Math.round(v1 * MMOL);
-    const R = { bp: [50, 260], glucose: [10, 700], weight: [20, 300], temp: [33, 43], spo2: [50, 100] }[kind];
-    if (v1 < R[0] || v1 > R[1]) return bad(kind === "glucose" && mm ? `Bitte einen Wert zwischen ${fmtN(R[0] / MMOL, 1)} und ${fmtN(R[1] / MMOL, 1)} mmol/l eintragen` : `Bitte einen Wert zwischen ${fmtN(R[0])} und ${fmtN(R[1])} eintragen`, "v1");
-    if (kind === "bp") { if (v2 == null || !isFinite(v2)) return bad("Bitte den unteren Wert eintragen", "v2"); if (v2 < 30 || v2 > 160) return bad("Unterer Wert: bitte zwischen 30 und 160 eintragen", "v2"); if (v1 <= v2) return bad("Der obere Wert muss größer als der untere sein", "v1"); }
-    if (pulse != null && (!isFinite(pulse) || pulse < 25 || pulse > 230)) return bad("Puls: bitte zwischen 25 und 230 eintragen", "pulse");
-    if (kind === "glucose" && !f.context) { el.textContent = "Bitte wählen, wann gemessen wurde (z. B. nüchtern)"; return; }
-    const at = new Date(`${f.day}T${f.time || "12:00"}:00`);
-    if (isNaN(at)) return bad("Bitte Datum und Uhrzeit prüfen", "d");
-    if (at.getTime() > Date.now() + 10 * 60000) return bad("Der Zeitpunkt liegt in der Zukunft", "t");
-    el.textContent = "";
-    const r = await busy(e.target.querySelector("[type=submit]"), () => call("vital_save", { id: v.id, senior_id: f.senior_id, kind, v1, v2: kind === "bp" ? v2 : null, pulse: kind === "bp" || kind === "spo2" ? pulse : null, context: kind === "glucose" ? f.context : null, note: f.note || "", measured_at: at.toISOString(), ...(f.doer != null ? { done_by: doneByVal(f.doer) } : {}) }), true).catch((er) => { el.textContent = er.message; return null; });
-    if (!r) return;
-    if (r.vital) S.D.vitals = (S.D.vitals || []).filter((x) => x.id !== r.vital.id).concat(r.vital);
-    S.vLastKind = kind; S.vSen = f.senior_id;
-    close();
-    toast(`${v.id ? "Gespeichert" : VK[kind].n + " eingetragen"} ✓`);
-    renderBehind(); await reload().catch(() => {});
-  };
-  if ($("#vf-del", sh)) $("#vf-del", sh).onclick = async () => { if (await confirmSheet("Messwert löschen?", `${vText(v)} vom ${vWhen(v.measured_at)} wird entfernt.`)) { close(); await busy(null, () => call("vital_delete", { id: v.id })).catch(() => {}); S.D.vitals = (S.D.vitals || []).filter((x) => x.id !== v.id); renderBehind(); await reload().catch(() => {}); } };
-}
-function gluUnitSheet() {
-  const { sh, close } = openSheet(`<h2>Einheit für Blutzucker</h2><p class="muted small">Gilt für dieses Gerät. Gespeichert wird immer in mg/dl – ihr könnt jederzeit wechseln.</p>
-    <div class="choices">${[["mg", "mg/dl", "In Deutschland meist üblich"], ["mmol", "mmol/l", "z. B. bei manchen Messgeräten"]].map(([k, l, t]) => `<button class="choice ${(k === "mmol") === gluMmol() ? "on" : ""}" data-gu="${k}"><b>${l}</b><small>${t}</small></button>`).join("")}</div>`);
-  $$("[data-gu]", sh).forEach((b) => (b.onclick = () => { localStorage.setItem("pf-glu-unit", b.dataset.gu); close(); toast(`Blutzucker in ${gluU()}`); renderBehind(); sheetRefresh?.(); }));
-}
 // ---------- Kontakte (Adressbuch) ----------
 const contact = (id) => (S.D?.contacts || []).find((c) => c.id === id);
 const telUrl = (p) => "tel:" + String(p || "").replace(/[^0-9+]/g, "");
@@ -2381,39 +2024,35 @@ function respLine(sid) {
 }
 // Übergabe: Aufgaben dieser Person plus allgemeine ohne Person
 function todayTasksOf(sid) { const t = today(); return openTasks().filter((x) => (x.senior_id === sid || !x.senior_id) && ((x.due_date && x.due_date <= t) || x.status === "in_progress")).sort(sortTasks); }
-function nextDoses(sid) { return medDoses(today(), sid).filter((x) => x.status !== "given").sort((a, b) => (a.status === "missed" ? 0 : 1) - (b.status === "missed" ? 0 : 1) || a.slot.localeCompare(b.slot)); }
 function handoffLog(sid, max = 8) {
   const hs = (S.D.handoffs || []).filter((h) => h.senior_id === sid).slice(0, max);
   if (!hs.length) return `<p class="muted small">Noch keine Übergaben.</p>`;
   return `<ul class="ho-log">${hs.map((h) => {
-    const o = h.open_snapshot || {}, n = (o.tasks?.length || 0) + (o.meds?.length || 0);
+    const o = h.open_snapshot || {}, n = (o.tasks?.length || 0) + ((o.notes || o.meds || []).length);
     return `<li><details><summary>${ava(h.taken_by, "xs")}<span><b>${esc(nm(h.taken_by))} ${h.taken_by === S.uid ? "bist" : "ist"} gekommen</b><small class="muted">${since(h.created_at)}${h.from_user ? ` · von ${esc(nmPlain(h.from_user))}` : ""}${h.ended_at ? ` · bis ${since(h.ended_at)}` : " · <b class=\"ok-t\">gerade da</b>"}</small><small>${n ? `Offen beim Kommen: ${n}` : "Beim Kommen war nichts offen"}</small></span></summary>
-      <div class="ho-snap">${o.tasks?.length ? `<p><b>Aufgaben:</b> ${o.tasks.map(esc).join(" · ")}</p>` : ""}${o.meds?.length ? `<p><b>Medikamente:</b> ${o.meds.map(esc).join(" · ")}</p>` : ""}${o.appt ? `<p><b>Nächster Termin:</b> ${esc(o.appt)}</p>` : ""}${h.note ? `<p><b>Notiz:</b> ${esc(h.note)}</p>` : ""}${h.ended_note ? `<p><b>Übergabe-Notiz:</b> ${esc(h.ended_note)}</p>` : ""}${!n && !o.appt && !h.note && !h.ended_note ? `<p class="muted">Keine Details.</p>` : ""}</div></details></li>`;
+      <div class="ho-snap">${o.tasks?.length ? `<p><b>Aufgaben:</b> ${o.tasks.map(esc).join(" · ")}</p>` : ""}${(o.notes || o.meds || []).length ? `<p><b>Notizen:</b> ${(o.notes || o.meds).map(esc).join(" · ")}</p>` : ""}${o.appt ? `<p><b>Nächster Termin:</b> ${esc(o.appt)}</p>` : ""}${h.note ? `<p><b>Notiz:</b> ${esc(h.note)}</p>` : ""}${h.ended_note ? `<p><b>Übergabe-Notiz:</b> ${esc(h.ended_note)}</p>` : ""}${!n && !o.appt && !h.note && !h.ended_note ? `<p class="muted">Keine Details.</p>` : ""}</div></details></li>`;
   }).join("")}</ul>`;
 }
 function careSheet(kind, sid) {
   const k = CARE[kind], s = senior(sid);
-  const open = kind === "med" ? medDoses(today(), sid).filter((x) => x.status !== "given") : [];
   const { sh, close } = openSheet(`<h2>${k.e} ${k.n}</h2><p class="muted">${esc(s.name)} · ${hm(new Date().toISOString())} Uhr</p>
-    <p class="fh">${kind === "special" || kind === "med" ? "Zuerst der Eintrag, dann optional eine Notiz." : "Ein Tipp auf „Jetzt notieren“ reicht. Eine Notiz ist freiwillig."}</p>
-    ${kind === "med" ? `${open.length ? `<p class="small"><b>Aus dem Medikamentenplan abhaken:</b></p><div class="list">${open.map((x) => doseRow(x, { noSenior: true })).join("")}</div><p class="muted small">Oder ein anderes Medikament (z. B. Bedarf) kurz notieren:</p>` : `<p class="muted small">Alle geplanten Medikamente sind abgehakt. Hier kannst du z. B. ein Bedarfsmedikament notieren.</p>`}` : ""}
+    <p class="fh">${kind === "special" ? "Zuerst der Eintrag, dann optional eine Notiz." : "Ein Tipp auf „Jetzt notieren“ reicht. Eine Notiz ist freiwillig."}</p>
     <form id="cf" class="form">
-      <label class="f" for="cf-n">${kind === "special" ? "Was ist heute besonders?" : kind === "med" ? "Welches Medikament?" : "Kurze Notiz (optional)"}</label>
-      <input class="inp" id="cf-n" name="note" maxlength="280" ${kind === "special" || kind === "med" ? "required" : ""} placeholder="${kind === "special" ? "z. B. Schlüssel liegt beim Nachbarn" : kind === "med" ? "Kurz notieren" : "z. B. war zum Kaffee da"}">
+      <label class="f" for="cf-n">${kind === "special" ? "Was ist heute besonders?" : "Kurze Notiz (optional)"}</label>
+      <input class="inp" id="cf-n" name="note" maxlength="280" ${kind === "special" ? "required" : ""} placeholder="${kind === "special" ? "z. B. Schlüssel liegt beim Nachbarn" : "z. B. war zum Kaffee da"}">
       ${doerSeg(sid)}
       <p class="muted small">${k.imp ? "Steht im Tagebuch – die Familie bekommt zusätzlich einen Hinweis (je nach Einstellung)." : "Erscheint im Tagebuch."}</p>
       <div class="btns"><button class="btn" type="submit">Jetzt notieren</button><button type="button" class="btn ghost" data-close>Abbrechen</button></div></form>`);
-  bindDoses(sh); bindDoerSeg(sh); sheetRefresh = null;
-  $$("[data-give]", sh).forEach((b) => b.addEventListener("click", () => setTimeout(close, 400)));
+  bindDoerSeg(sh); sheetRefresh = null;
   $("#cf", sh).onsubmit = async (e) => {
     e.preventDefault();
     const r = await busy(e.target.querySelector("[type=submit]"), () => call("care_add", { senior_id: sid, kind, note: fd(e.target).note, done_by: doneByVal(fd(e.target).doer) })).catch(() => null);
     if (r?.entry) { S.D.care = [r.entry, ...(S.D.care || [])]; close(); toast("Notiert ✓"); render(true); reload().catch(() => {}); }
   };
-  if (kind === "special" || kind === "med") setTimeout(() => $("#cf-n", sh)?.focus(), 250);
+  if (kind === "special") setTimeout(() => $("#cf-n", sh)?.focus(), 250);
 }
 function handoffSheet(sid, end) {
-  const s = senior(sid), ds = nextDoses(sid), tt = todayTasksOf(sid), cur = curHandoff(sid);
+  const s = senior(sid), tt = todayTasksOf(sid), cur = curHandoff(sid);
   const ns = notesOn(today(), (x) => x.senior_id === sid && !x.done);
   const sum = [tt.length ? `<li><b>${tt.length}</b> ${tt.length === 1 ? "Aufgabe" : "Aufgaben"} heute offen</li>` : "", ns.length ? `<li><b>${ns.length}</b> ${ns.length === 1 ? "Notiz" : "Notizen"} noch offen</li>` : ""].join("");
   const { sh, close } = openSheet(end
@@ -2536,28 +2175,67 @@ function calTile(forS, live) {
     <div class="dayl"><h3>${esc(lbl)}</h3>${da.map((a) => row(hm(a.starts_at), a.title, a.senior_id, "appt", `data-appt="${a.id}"`, false)).join("")}${notesOn(sel, forS).map((x) => row(x.slot || "", x.n.title, x.n.senior_id, "note", `data-note="${x.n.id}"`, !!x.done)).join("")}${dtk.map((x) => row(x.due_time ? x.due_time.slice(0, 5) : "", x.title, x.senior_id, "task", `data-task="${x.id}"`, x.status === "done")).join("")}
       ${!da.length && !dtk.length && !notesOn(sel, forS).length ? `<p class="muted small">Nichts eingetragen.</p>` : ""}${!live ? `<p class="dl-n">${EYE}Nur Übersicht</p>` : ""}</div></div>`;
 }
-// ---- Übersicht: Spalte je Person (nichts anklickbar) ----
+// Heute: eine Zeitliste. Überfälliges und gerade Fälliges oben, der Rest ruhig und einklappbar.
+const flowMin = (hhmm) => { const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm || ""); return m ? +m[1] * 60 + +m[2] : 24 * 60; };
+function flowItems(forS) {
+  const t = today(), out = [];
+  for (const x of notesOn(t, forS)) {
+    const c = NOTE_COLORS[Number(x.n.color) || 0] || NOTE_COLORS[0];
+    const who = x.done ? `Erledigt${x.done.done_by ? " · " + (x.done.done_by === S.uid ? "du" : nmPlain(x.done.done_by)) : ""}` : (x.n.category || "Notiz");
+    out.push({ kind: "note", tm: x.slot || "", sort: x.slot || "99:99", title: x.n.title, cat: who, color: c, done: !!x.done, overdue: false, key: `${x.n.id}|${x.day}|${x.slot}` });
+  }
+  for (const task of (S.D.tasks || []).filter((x) => forS(x) && x.status !== "done" && ((x.due_date && x.due_date <= t) || x.status === "in_progress"))) {
+    const late = !!(task.due_date && task.due_date < t);
+    out.push({ kind: "task", tm: task.due_time ? task.due_time.slice(0, 5) : "", sort: late ? "00:00" : (task.due_time ? task.due_time.slice(0, 5) : "99:98"), title: task.title, cat: late ? "Aufgabe · überfällig" : "Aufgabe", color: "", done: false, overdue: late, key: task.id });
+  }
+  for (const task of (S.D.tasks || []).filter((x) => forS(x) && x.status === "done" && x.completed_at && isoDay(x.completed_at) === t))
+    out.push({ kind: "task", tm: task.due_time ? task.due_time.slice(0, 5) : "", sort: task.due_time ? task.due_time.slice(0, 5) : "99:99", title: task.title, cat: "Aufgabe · erledigt", color: "", done: true, overdue: false, key: task.id });
+  for (const a of todayAppts(forS)) {
+    const past = new Date(a.ends_at || a.starts_at).getTime() < Date.now();
+    out.push({ kind: "appt", tm: hm(a.starts_at), sort: hm(a.starts_at), title: a.title, cat: past ? "Termin · vorbei" : "Termin", color: "", done: past, overdue: false, key: a.id });
+  }
+  return out;
+}
+function flowRow(it, extra = "") {
+  const mark = it.kind === "note"
+    ? (it.done
+      ? `<button type="button" class="ncheck on" data-nundo="${it.key}" aria-label="Zurücknehmen">${ICON.check}</button>`
+      : `<button type="button" class="ncheck" data-ndone="${it.key}" aria-label="Erledigt">${ICON.check}</button>`)
+    : `<span class="fic" aria-hidden="true">${it.kind === "task" ? ICON.check : ICON.cal}</span>`;
+  const tone = it.color || (it.kind === "task" ? "var(--warn)" : "var(--acc)");
+  return `<div class="flow ${it.kind} ${it.done ? "done" : ""} ${it.overdue ? "late" : ""} ${extra} ${it.kind === "note" ? "nnote" : ""}" style="--nc:${tone}"><span class="tm">${esc(it.tm || "–")}</span><i class="bar" aria-hidden="true"></i><div class="ft"><b>${esc(it.title)}</b><small>${esc(it.cat)}</small></div>${mark}</div>`;
+}
+function flowBlock(items, id) {
+  if (!items.length) return "";
+  const nowM = new Date().getHours() * 60 + new Date().getMinutes();
+  const open = items.filter((i) => !i.done);
+  const hot = open.filter((i) => i.overdue || (i.kind === "note" && i.tm && flowMin(i.tm) <= nowM)).sort((a, b) => (a.overdue === b.overdue ? 0 : a.overdue ? -1 : 1) || a.sort.localeCompare(b.sort) || a.title.localeCompare(b.title, "de"));
+  const upcoming = open.filter((i) => !hot.includes(i)).sort((a, b) => a.sort.localeCompare(b.sort) || a.title.localeCompare(b.title, "de"));
+  const next = hot.length ? null : (upcoming[0] || null);
+  const shown = new Set([...hot, ...(next ? [next] : [])]);
+  const tail = items.filter((i) => !shown.has(i)).sort((a, b) => (a.done - b.done) || a.sort.localeCompare(b.sort) || a.title.localeCompare(b.title, "de"));
+  const head = hot.length ? "Jetzt" : "Als Nächstes";
+  const nowHtml = shown.size ? `<section class="nowbox" aria-label="${head}"><h3>${head}</h3>${hot.map((it) => flowRow(it)).join("")}${next ? flowRow(next, "next") : ""}</section>` : "";
+  const SHOW = 3;
+  const more = tail.length > SHOW ? `<div class="flowrest" hidden>${tail.slice(SHOW).map((it) => flowRow(it)).join("")}</div><button type="button" class="flowmore" data-flowmore="${esc(id)}">+${tail.length - SHOW} weitere</button>` : "";
+  const list = tail.length ? `<div class="flows">${tail.slice(0, SHOW).map((it) => flowRow(it)).join("")}${more}</div>` : "";
+  return nowHtml + list;
+}
+// ---- Übersicht: Spalte je Person ----
 function ovCol(s) {
-  const t = today(), forS = (x) => x.senior_id === s.id, ap = todayAppts(forS), ts = todayTasks(forS);
+  const forS = (x) => x.senior_id === s.id;
   const age = null;
-  const others = activeCare(s.id).filter((h) => h.taken_by !== S.uid), now = Date.now();
+  const others = activeCare(s.id).filter((h) => h.taken_by !== S.uid);
   const cw = carerNow(s.id), cn = !cw && carerNext(s.id);
   const carerL = cw ? `<p class="ocare carer-now">${carerIco()}<span><b>${esc(cw.c.name)}</b> ist da · bis ${hmMs(cw.e)}</span></p>`
     : cn ? `<p class="ocare carer-next">${carerIco()}<span>Heute ${hmMs(cn.s)}–${hmMs(cn.e)}: ${esc(cn.c.name)}</span></p>` : "";
-  const pills = (html) => html ? `<div class="ss">${html}</div>` : "";
-  const ro = (tm, title, sub) => `<div class="ro"><span class="tm">${tm || ""}</span><div class="tt">${esc(title)}</div>${pills(sub)}</div>`;
-  const apH = ap.map((a) => { const past = new Date(a.ends_at || a.starts_at).getTime() < now; return ro(hm(a.starts_at), a.title, [past ? `<span class="wm wm-ok">vorbei</span>` : "", whoMini(a)].filter(Boolean).join("")); }).join("");
-  const tsH = ts.map((x) => ro(x.due_time ? x.due_time.slice(0, 5) : "", x.title, [x.due_date && x.due_date < t ? `<span class="wm wm-late">überfällig</span>` : "", whoMini(x)].filter(Boolean).join(""))).join("");
-  const ns = notesOn(t, (x) => x.senior_id === s.id);
-  const notes = ns.length ? `<h3 class="ocs n">Notizen</h3><div class="list">${ns.map((x) => noteRow(x)).join("")}</div>` : "";
   const addr = s.address ? hhLabel(s.address) : "";
+  const flow = flowBlock(flowItems(forS), s.id);
   return `<article class="ocol ${s.on ? "on" : ""}" data-col="${s.id}" style="--pc:${sTone(s).c};--ps:${sTone(s).s}" aria-label="${esc(s.name)} – Übersicht">
     <div class="oph">${sAva(s, "md")}<b>${esc(s.name)}</b>${addr ? `<span class="oaddr">${esc(addr)}</span>` : age != null ? `<span class="oaddr">${age} J.</span>` : ""}</div>
+    <button class="otake" data-ctake="${s.id}">${ICON.handoff}<span>Ich bin jetzt bei ${esc(s.name)}</span></button>
     ${others.length ? `<p class="ocare">${others.slice(0, 2).map((h) => ava(h.taken_by, "xs")).join("")}<span><b>${esc(joinDe(others.map((h) => nmPlain(h.taken_by))))}</b> ${others.length === 1 ? "kümmert sich gerade" : "kümmern sich gerade"}</span></p>` : ""}${carerL}
-    ${ap.length ? `<h3 class="ocs a">${ICON.cal}Termine heute</h3>${apH}` : ""}
-    ${ts.length ? `<h3 class="ocs t">${ICON.tasks || ICON.check}Aufgaben</h3>${tsH}` : ""}
-    ${notes}
-    <button class="otake" data-ctake="${s.id}">${ICON.handoff}<span>Ich bin jetzt bei ${esc(s.name)}</span></button></article>`;
+    ${flow || `<p class="muted small">Heute ist nichts eingetragen.</p>`}</article>`;
 }
 function homeOverview() {
   const hs = households(), cur = hs.find((h) => h.key === S.hh) || hs[0], ppl = cur?.people || [], admin = isAdmin();
@@ -2565,9 +2243,8 @@ function homeOverview() {
   const pick = S.ovP || ppl[0]?.id || "";
   const tabs = hs.length > 1 ? `<div class="hhtabs" id="hhtabs" role="tablist" aria-label="Haushalte">${hs.map((h) => `<button class="hht ${h === cur ? "on" : ""}" role="tab" aria-selected="${h === cur}" data-hh="${esc(h.key)}"><b>${esc(h.label)}</b></button>`).join("")}</div>` : "";
   const chips = ppl.length > 1 ? `<div class="pplchips" role="tablist" aria-label="Personen">${ppl.map((p) => `<button class="ppl ${p.id === pick ? "on" : ""}" role="tab" aria-selected="${p.id === pick}" data-ovp="${p.id}">${sAva(p, "sm")}<span>${esc(p.name)}</span></button>`).join("")}</div>` : "";
-  const gen = todayTasks((x) => !x.senior_id), genA = todayAppts((a) => !a.senior_id);
-  const rowG = (tm, title, sub) => `<div class="ro"><span class="tm">${tm}</span><div class="tt">${esc(title)}</div>${sub ? `<div class="ss">${sub}</div>` : ""}</div>`;
-  const general = gen.length || genA.length ? `<div class="card ogen"><h3 class="ocs">${ICON.user}Für alle</h3>${[...genA.map((a) => rowG(hm(a.starts_at), a.title, whoMini(a))), ...gen.map((x) => rowG(x.due_time ? x.due_time.slice(0, 5) : "", x.title, [x.due_date && x.due_date < today() ? `<span class="wm wm-late">überfällig</span>` : "", whoMini(x)].filter(Boolean).join("")))].join("")}</div>` : "";
+  const shared = flowBlock(flowItems((x) => !x.senior_id), "alle");
+  const general = shared ? `<div class="card ogen"><h3 class="ocs">${ICON.user}Für alle</h3>${shared}</div>` : "";
   const hhBtn = ppl.length > 1 ? `<button class="hhtake" data-ctake="${ppl.map((p) => p.id).join(",")}">${ICON.home}<span>Ich bin jetzt bei ${esc(joinDe(ppl.map((p) => p.name)))}</span></button>` : "";
   let hereHint = false; try { hereHint = localStorage.getItem("pf-here-hint") !== "1"; } catch {}
   return `${tabs}${chips}<div class="ocols n${Math.min(ppl.length, 3)}" id="ocols">${ppl.map((p) => ovCol({ ...p, on: p.id === pick })).join("")}</div>
@@ -2663,6 +2340,15 @@ function bindHome(root) {
   $$("[data-hh]", root).forEach((b) => (b.onclick = () => { S.hh = b.dataset.hh; S.ovP = ""; localStorage.setItem("pf-hh", S.hh); render(true); }));
   $$("[data-ovp]", root).forEach((b) => (b.onclick = () => { S.ovP = b.dataset.ovp; render(true); }));
   $$("[data-ctake]", root).forEach((b) => (b.onclick = () => careTake(b.dataset.ctake.split(","))));
+  $$("[data-flowmore]", root).forEach((b) => (b.onclick = () => {
+    const rest = b.previousElementSibling;
+    if (!rest || !rest.classList.contains("flowrest")) return;
+    if (!b.dataset.label) b.dataset.label = b.textContent;
+    const open = rest.hidden;
+    rest.hidden = !open;
+    b.textContent = open ? "Weniger" : b.dataset.label;
+    b.setAttribute("aria-expanded", String(open));
+  }));
   const g = $("#care-give", root); if (g) g.onclick = () => careRelease();
   bindFolds(root);
   const cols = $("#ocols", root), dots = $$(".oswipe i", root);
@@ -2770,7 +2456,7 @@ function pageSenior(id, sub) {
     ${body}`;
 }
 function personToday(s) {
-  const id = s.id, all = medDoses(today(), id), tt = todayTasksOf(id), ap = upcomingAppts().find((a) => a.senior_id === id);
+  const id = s.id, tt = todayTasksOf(id), ap = upcomingAppts().find((a) => a.senior_id === id);
   const care = careOf(id, 24);
   return `<section><div class="sec-h">${h2i("care", "Kurz notiert")}<span class="muted small">letzte 24 Std.</span></div>
       <div class="card">${care.length ? `<ul class="care-list">${care.slice(0, 2).map((e) => careRow(e)).join("")}</ul>${care.length > 2 ? `<button class="link small" data-ptab="verlauf">Alle ${care.length} Einträge</button>` : ""}` : `<p class="muted small">Heute noch nichts notiert.</p>`}
@@ -2780,14 +2466,6 @@ function personToday(s) {
       <div class="list">${tt.length ? more(tt.map((t) => taskRow(t, { noSenior: true })), 4) : emptyBox("task", "Heute ist nichts mehr offen.")}</div></section>
     <section><div class="sec-h">${h2i("appt", "Nächster Termin")}</div><div class="list">${ap ? apptRow(ap) : `<p class="muted small">Kein Termin geplant.</p>`}</div>
       <button class="link-row" data-act="plan-for" data-sid="${id}"><span>Alle Aufgaben und Termine für ${esc(s.name)}</span>${ICON.chev}</button></section>`;
-}
-// Kleine Werte-Leiste in der Person: letzter Blutdruck und Zucker, „Messen“
-function vMini(sid) {
-  const xs = ["bp", "glucose"].map((k) => vOf(sid, k)[0]).filter(Boolean);
-  return `<section><div class="sec-h">${h2i("vit", "Werte")}<a class="link small" href="#/werte/${sid}">Alle Werte</a></div><div class="vmini">${xs.map((v) => `<button class="vchip" data-vital="${v.kind}" data-sid="${sid}"><small>${VK[v.kind].n}</small><b>${vMain(v)} <small>${vUnit(v.kind)}</small></b><small>${esc(vWhen(v.measured_at))}</small></button>`).join("")}<button class="vchip add" data-act="new-vital" data-sid="${sid}">${ICON.plus}<small>Messen</small></button></div></section>`;
-}
-function personMeds(s) {
-  return `${ringTile(s.id) || emptyBox("med", "Heute sind keine Einnahmen geplant.")}${medList(s.id)}`;
 }
 function personProfile(s) {
   const notes = S.D.notes.filter((n) => n.senior_id === s.id && !n.task_id);
@@ -2848,7 +2526,7 @@ function jEvents(d, { sid = "", mem = "" } = {}) {
     ev.push({ id: "c" + e.id, ts: e.created_at, cat: CARE_CAT[e.kind] || "mood", icon: k.e, ...jDoer(e, e.author_id), sid: e.senior_id, title: k.n, note: e.note, tone: k.imp ? "warn" : "", del: e.author_id === S.uid || isAdmin() ? e.id : null });
   }
   for (const h of jAll("handoffs")) {
-    const o = h.open_snapshot || {}, n = (o.tasks?.length || 0) + (o.meds?.length || 0);
+    const o = h.open_snapshot || {}, n = (o.tasks?.length || 0) + ((o.notes || o.meds || []).length);
     if (inD(h.created_at)) ev.push({ id: "t" + h.id, ts: h.created_at, cat: "handoff", icon: "🤝", who: h.taken_by, sid: h.senior_id, title: (h.taken_by === S.uid ? (h.from_user ? "kommst zu " : "bist bei ") : (h.from_user ? "kommt zu " : "ist bei ")) + (h.from_user ? nmPlain(h.from_user) : (senior(h.senior_id)?.name || "")), note: [h.note, n ? `Offen beim Kommen: ${n}` : ""].filter(Boolean).join(" · "), snap: o, start: true });
     const hE = hEnd(h) !== null ? new Date(hEnd(h)).toISOString() : null;
     if (hE && hEnd(h) <= Date.now() && inD(hE)) ev.push({ id: "e" + h.id, ts: hE, cat: "handoff", icon: "👋", who: h.taken_by, sid: h.senior_id, title: `${h.taken_by === S.uid ? "bist" : "ist"} gegangen (da seit ${hm(h.created_at)} Uhr)`, note: h.ended_note || "" });
@@ -2891,7 +2569,7 @@ function jItem(e, { showSen }) {
   const r = e.sid ? respAt(e.sid, new Date(e.ts).getTime()) : null;
   const who = e.carer ? `<b class="tl-who carer-tag" title="${esc(e.carer)}">${ICON.carer}<span>Pflegedienst</span></b>` : e.who ? `<b class="tl-who" style="--m:${memColor(e.who)}">${esc(e.who === S.uid ? "Du" : nmPlain(e.who))}</b>` : "";
   const ent = e.ent && (e.carer || e.ent !== e.who) ? `<span class="tl-ent">eingetragen von ${e.ent === S.uid ? "dir" : esc(nmPlain(e.ent))}</span>` : "";
-  const snap = e.snap && ((e.snap.tasks?.length || 0) + (e.snap.meds?.length || 0) || e.snap.appt) ? `<details class="tl-more"><summary>Was war offen?</summary>${e.snap.tasks?.length ? `<p><b>Aufgaben:</b> ${e.snap.tasks.map(esc).join(" · ")}</p>` : ""}${e.snap.appt ? `<p><b>Nächster Termin:</b> ${esc(e.snap.appt)}</p>` : ""}</details>` : "";
+  const snap = e.snap && ((e.snap.tasks?.length || 0) + ((e.snap.notes || e.snap.meds || []).length) || e.snap.appt) ? `<details class="tl-more"><summary>Was war offen?</summary>${e.snap.tasks?.length ? `<p><b>Aufgaben:</b> ${e.snap.tasks.map(esc).join(" · ")}</p>` : ""}${e.snap.appt ? `<p><b>Nächster Termin:</b> ${esc(e.snap.appt)}</p>` : ""}</details>` : "";
   const title = e.cat === "handoff" || e.cat === "task" ? `${who} ${esc(e.title)}` : `${esc(e.title)}`;
   const by = e.cat === "handoff" || e.cat === "task" ? ent : e.who || e.carer ? `${who}${ent ? " " + ent : ""}` : e.tone === "bad" ? `<span class="muted">Automatisch erkannt</span>` : "";
   return `<li class="tl-i ${e.tone || ""} cat-${e.cat}" style="--r:${r ? memColor(r.taken_by) : "transparent"}">
@@ -2992,7 +2670,6 @@ function settingsSheet() {
       ${partners().length ? `<label class="mrow switch rec-row"><span class="ico ln">${ICON.heart}</span><span><b>Empfehlungen anzeigen</b><small class="muted">Anzeigen in „Hilfen &amp; Ansprüche“ · auf diesem Gerät</small></span><input type="checkbox" id="rec-sw" ${recOn() ? "checked" : ""}><i></i></label>` : ""}
       <button class="mrow" data-sact="notify"><span class="ico ln">${ICON.bell}</span><span><b>Benachrichtigungen</b><small class="muted">Push auf diesem Gerät, worüber</small></span><span class="chev">${ICON.chev}</span></button>
       <button class="mrow" data-sact="privacy"><span class="ico ln">${ICON.shield}</span><span><b>Datenschutz &amp; Daten</b><small class="muted">Push-Texte, Export, Löschfrist</small></span><span class="chev">${ICON.chev}</span></button>
-      <button class="mrow" data-sact="glu-unit"><span class="ico ln">${ICON.drop}</span><span><b>Blutzucker-Einheit</b><small class="muted">${gluU()} · auf diesem Gerät</small></span><span class="chev">${ICON.chev}</span></button>
       <button class="mrow" data-sact="rename-me"><span class="ico ln">${ICON.user}</span><span><b>Name ändern</b><small class="muted">${esc(S.me.display_name)}</small></span><span class="chev">${ICON.chev}</span></button>
       <button class="mrow" data-sact="password"><span class="ico ln">${ICON.key}</span><span><b>Passwort ändern</b><small class="muted">Altes bestätigen, neues festlegen</small></span><span class="chev">${ICON.chev}</span></button>
       ${admin ? `<button class="mrow" data-sact="rename-fam"><span class="ico ln">${ICON.pen}</span><span><b>Familie umbenennen</b><small class="muted">${esc(f.name)}</small></span></button>` : ""}
@@ -3083,7 +2760,7 @@ function privacySheet() {
     <div class="card" id="consent-revoke-box"><p>Du hast den Hinweis gesehen, dass Pflegekreis kein Ort für Gesundheitsdaten ist und Notizen frei sind.${S.me.consent_version ? ` Fassung ${esc(S.me.consent_version)}.` : ""}</p>
       <p>Widerrufst du die Einwilligung, wird dein Konto gelöscht. Familien, in denen du allein bist, werden mit allen Einträgen gelöscht. In Familien mit weiteren Mitgliedern bleiben deren Einträge für die Familie, werden aber nicht mehr deinem Konto zugeordnet.</p>
       <button class="btn danger" type="button" id="consent-revoke">Einwilligung widerrufen</button></div>
-    <p class="center"><a href="datenschutz.html" target="_blank" rel="noopener">Datenschutzerklärung lesen</a></p>`, "privacy");
+    <p class="center"><a href="datenschutz.html" target="_blank" rel="noopener">Datenschutzerklärung lesen</a> · <a href="nutzungsbedingungen.html" target="_blank" rel="noopener">Nutzungsbedingungen lesen</a></p>`, "privacy");
   $("#pd-sw", sh).onchange = async (e) => {
     const on = e.target.checked, prefs = { ...DEF_PREFS, ...(S.D.prefs || {}), push_details: on };
     try { await API.fn("prefs_save", { prefs }); S.D.prefs = prefs; $("#pd-prev", sh).innerHTML = pushPrev(on); $("#pd-cap", sh).textContent = on ? "So sieht eine Benachrichtigung aus (mit Details):" : "So sieht eine Benachrichtigung aus (neutral):"; toast(on ? "Details werden angezeigt" : "Nur neutrale Texte"); }
@@ -3106,7 +2783,7 @@ function privacySheet() {
 }
 
 // ---------- Ereignisse ----------
-// ---------- Notfallkarte und Arzt-Bericht (PDF, im Browser erzeugt) ----------
+// ---------- Notfallkarte (PDF, im Browser erzeugt) ----------
 const BLOOD = ["0+", "0-", "A+", "A-", "B+", "B-", "AB+", "AB-"];
 const ANTICOAG = /eliquis|apixaban|marcumar|phenprocoumon|falithrom|xarelto|rivaroxaban|pradaxa|dabigatran|lixiana|edoxaban|clopidogrel|plavix|prasugrel|efient|ticagrelor|brilique|heparin|clexane|enoxaparin|blutverd[üu]nn/i;
 const fmtDate = (s) => (s ? parseD(s).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" }) : "");
@@ -3192,7 +2869,7 @@ function sosOffline(snap, sel) {
 // PDF-Bausteine erst bei Bedarf laden (lokal, vom Service Worker auch offline vorgehalten)
 let pdfLib = null;
 const loadScript = (src) => new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(new Error("PDF-Baustein konnte nicht geladen werden – bitte Verbindung prüfen")); document.head.appendChild(s); });
-const needPdf = () => (pdfLib ||= (window.jspdf ? Promise.resolve() : loadScript("vendor/jspdf.umd.min.js")).then(() => (window.PF_PDF ? 0 : loadScript("pdf.js?v=1796480066"))).then(() => window.PF_PDF).catch((e) => { pdfLib = null; throw e; }));
+const needPdf = () => (pdfLib ||= (window.jspdf ? Promise.resolve() : loadScript("vendor/jspdf.umd.min.js")).then(() => (window.PF_PDF ? 0 : loadScript("pdf.js?v=1796490368"))).then(() => window.PF_PDF).catch((e) => { pdfLib = null; throw e; }));
 const fileSafe = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "");
 // Ergebnis: Teilen (iPhone: „In Dateien sichern“, AirDrop, Mail …), Öffnen, Herunterladen
 function pdfOut(box, blob, name) {
@@ -3226,116 +2903,6 @@ function sosPrintSheet(c) {
     pdfOut($("#pdf-out", sh), blob, `${fmt === "card" ? "Notfallkarte" : "Notfallblatt"}-${fileSafe(c.name)}-${today()}.pdf`);
   }).catch(() => {});
 }
-// ---------- Arzt-Bericht ----------
-const REP_SEC = [["basics", "Allergien, Diagnosen, Blutverdünner"], ["meds", "Medikamentenplan"], ["adh", "Einnahmetreue (vergessene Einnahmen)"], ["charts", "Werte: Diagramme und Min/Max/Durchschnitt"], ["table", "Messliste als Tabelle"], ["journal", "Befinden und Notizen aus dem Tagebuch"], ["questions", "Fragen an den Arzt"]];
-const REP_DEF = { basics: true, meds: true, adh: true, charts: true, table: true, journal: true, questions: true };
-const repSec = () => { try { return { ...REP_DEF, ...JSON.parse(localStorage.getItem("pf-rep-sec") || "{}") }; } catch { return { ...REP_DEF }; } };
-const shortDay = (d) => parseD(d).toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit" });
-function repAdherence(sid, fromDay, doses) {
-  const meds = sMeds(sid), ids = new Set((S.D.meds || []).filter((m) => m.senior_id === sid).map((m) => m.id)), ds = doses.filter((d) => ids.has(d.medication_id));
-  const foot = `„Vergessen“ heißt: bis ${MED_GRACE_MIN} Minuten nach der geplanten Zeit nicht als gegeben abgehakt – es kann auch nur die Eintragung fehlen.`;
-  const first = ds.map((d) => d.day).sort()[0];
-  if (!meds.length) return { rows: [], note: "Keine Medikamente im Plan.", foot };
-  if (!first) return { rows: [], note: "Im Zeitraum wurden keine Einnahmen in Pflegekreis abgehakt.", foot };
-  const start = first > fromDay ? first : fromDay, idx = new Map(ds.map((d) => [`${d.medication_id}|${d.day}|${d.slot}`, d])), now = Date.now(), t = today();
-  const rows = meds.map((m) => {
-    let planned = 0, given = 0, carer = 0; const miss = [];
-    const s0 = ymd(new Date(m.created_at)) > start ? ymd(new Date(m.created_at)) : start;
-    for (let day = s0; day <= t; day = addDays(day, 1)) for (const slot of m.times || []) {
-      const sched = new Date(`${day}T${slot}:00`).getTime(), d = idx.get(`${m.id}|${day}|${slot}`);
-      if (d?.given_at) { planned++; given++; if (d.done_by_kind === "carer") carer++; } else if (now > sched + MED_GRACE_MIN * 60000 && sched >= new Date(m.created_at).getTime() - 864e5) { planned++; miss.push(`${parseD(day).toLocaleDateString("de-DE", { day: "numeric", month: "numeric" })} ${slot}`); }
-    }
-    return { name: m.name, dosage: (m.dosage || "").split("·")[0].trim(), planned, given, carer, missed: miss.length, missedList: miss.length > 10 ? [...miss.slice(-10), `und ${miss.length - 10} weitere`] : miss };
-  }).filter((r) => r.planned);
-  const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
-  const carerN = sum("carer");
-  return { rows, planned: sum("planned"), given: sum("given"), carer: carerN, missed: sum("missed"), since: start > fromDay ? fmtDate(start) : "", foot: carerN ? foot + " „Pflegedienst“: vom Pflegedienst gegeben, von der Familie eingetragen." : foot };
-}
-function repVitals(sid, fromMs) {
-  const out = [];
-  const conv = (mg) => (gluMmol() ? mg / MMOL : mg), gd = gluMmol() ? 1 : 0;
-  const st = (xs, label, f, dec = 0) => { const a = xs.map(f).filter((v) => v != null && v !== "").map(Number); return a.length ? { label, min: fmtN(Math.min(...a), dec), max: fmtN(Math.max(...a), dec), avg: fmtN(a.reduce((p, q) => p + q, 0) / a.length, dec) } : null; };
-  for (const k of VORDER) {
-    const xs = vOf(sid, k).filter((v) => new Date(v.measured_at).getTime() >= fromMs).sort((a, b) => a.measured_at.localeCompare(b.measured_at));
-    if (!xs.length) continue;
-    const dec = VK[k].d || 0, ms = (v) => new Date(v.measured_at).getTime();
-    const o = { kind: k, name: VK[k].n, unit: k === "glucose" ? gluU() : k === "spo2" ? "% SpO2" : VK[k].u, n: xs.length, nout: 0, stats: [], series: [], band: null, band2: null, dash: [], target: "" };
-    if (k === "bp") {
-      o.stats = [st(xs, "oben (systolisch)", (v) => v.v1), st(xs, "unten (diastolisch)", (v) => v.v2), st(xs, "Puls", (v) => v.pulse)].filter(Boolean);
-      o.series = [{ label: "oben (systolisch)", color: "#0F6B63", pts: xs.map((v) => [ms(v), Number(v.v1), ""]) }, { label: "unten (diastolisch)", color: "#6C8FB8", pts: xs.map((v) => [ms(v), Number(v.v2), ""]) }];
-    } else if (k === "glucose") {
-      const pre = xs.filter((v) => gluKey(v.context) === "glu_pre"), post = xs.filter((v) => gluKey(v.context) === "glu_post");
-      o.stats = [st(xs, "alle Messungen", (v) => conv(v.v1), gd), st(pre, "nüchtern / vor dem Essen", (v) => conv(v.v1), gd), st(post, "nach dem Essen / abends", (v) => conv(v.v1), gd)].filter(Boolean);
-      o.series = [{ label: "nüchtern / vor dem Essen", color: "#0F6B63", pts: pre.map((v) => [ms(v), conv(v.v1), ""]) }, { label: "nach dem Essen / abends", color: "#6C8FB8", pts: post.map((v) => [ms(v), conv(v.v1), ""]) }].filter((s) => s.pts.length);
-    } else {
-      o.stats = [st(xs, VK[k].n, (v) => v.v1, dec), k === "spo2" ? st(xs, "Puls", (v) => v.pulse) : null].filter(Boolean);
-      o.series = [{ label: VK[k].n, color: "#0F6B63", pts: xs.map((v) => [ms(v), Number(v.v1), ""]) }];
-    }
-    o.rows = xs.slice().reverse().map((v) => ({ d: shortDay(isoDay(v.measured_at)), t: hm(v.measured_at), val: k === "bp" ? `${fmtN(v.v1)}/${fmtN(v.v2)}` : k === "glucose" ? gluShow(v.v1) : fmtN(v.v1, dec), pulse: v.pulse ? String(v.pulse) : "", ctx: k === "glucose" ? GCTX[v.context || "other"] : "", cls: "", out: false, note: [isCarer(v) ? "durch Pflegedienst" : "", v.note || ""].filter(Boolean).join(" · ") }));
-    out.push(o);
-  }
-  return out;
-}
-function repJournal(sid, care, fromIso) {
-  const xs = (care || []).filter((e) => e.senior_id === sid && e.created_at >= fromIso).sort((a, b) => b.created_at.localeCompare(a.created_at));
-  const cnt = {}; for (const e of xs) cnt[e.kind] = (cnt[e.kind] || 0) + 1;
-  return { summary: Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${careK(k).n || k} ${n}×`).join(" · "),
-    rows: xs.slice(0, 80).map((e) => ({ when: `${shortDay(isoDay(e.created_at))}, ${hm(e.created_at)}`, label: e.kind === "med" ? "Medikament (Bedarf / extra)" : careK(e.kind).n || e.kind, note: [e.note || "", isCarer(e) ? "(durch Pflegedienst)" : ""].filter(Boolean).join(" "), imp: !!careK(e.kind).imp })), more: Math.max(0, xs.length - 80) };
-}
-function reportModel(sid, days, sec, R, appt) {
-  const s = senior(sid), c = sosData(sid), t = today(), fromDay = addDays(t, -(days - 1)), fromMs = new Date(fromDay + "T00:00:00").getTime(), fromIso = new Date(fromMs).toISOString();
-  const ac = appt?.contact_id ? contact(appt.contact_id) : null, J = sec.journal ? repJournal(sid, R.care, fromIso) : null;
-  return {
-    person: { name: s.name, birth: c.birth, age: c.age, blood: c.blood },
-    range: { from: fromMs, to: Date.now(), days, label: `${fmtDate(fromDay)} – ${fmtDate(t)} (${days} Tage)` },
-    created: `${fmtDate(t)}, ${hm(new Date().toISOString())} Uhr${S.me?.display_name ? " von " + S.me.display_name : ""}`,
-    appt: appt ? `${appt.title} am ${dayLabel(isoDay(appt.starts_at), true)}, ${hm(appt.starts_at)} Uhr${ac ? ` · ${ac.name}${ac.org ? " (" + ac.org + ")" : ""}` : ""}` : null,
-    basics: sec.basics ? { allergies: c.allergies, diagnoses: c.diagnoses, flags: c.flags } : null,
-    meds: sec.meds ? c.meds : null,
-    adh: sec.adh ? repAdherence(sid, fromDay, R.doses || []) : null,
-    vit: sec.charts || sec.table ? repVitals(sid, fromMs) : null, vitCharts: !!sec.charts, vitTable: !!sec.table,
-    journal: J ? J.rows : null, journalSummary: J?.summary || "", journalMore: J?.more || 0,
-    questions: sec.questions ? s.doctor_questions || "" : null,
-  };
-}
-function reportSheet(sid, apptId = null) {
-  sid = senior(sid) ? sid : vSid(); const s = senior(sid); if (!s) return;
-  const appt = apptId ? S.D.appts.find((a) => a.id === apptId) : null;
-  let days = 30; const sec = repSec();
-  const { sh } = openSheet(`<div class="sheet-head row"><span class="sico k-vit">${ICON.report}</span><div><h2>Arzt-Bericht</h2><p class="muted small">PDF für den Arztbesuch – mit Werten, Medikamenten und euren Fragen</p></div></div>
-    ${multiSen() && !appt ? `<div class="pchips" role="group" aria-label="Für wen?">${S.D.seniors.map((x) => `<button class="pchip ${sid === x.id ? "on" : ""}" data-rs="${x.id}" aria-pressed="${sid === x.id}" style="--pc:${sTone(x).c};--ps:${sTone(x).s};--pd:${sTone(x).d}">${sAva(x, "sm")}${esc(x.name)}</button>`).join("")}</div>` : `<p class="rep-for">${sChip(sid)}</p>`}
-    ${appt ? `<p class="rep-appt">${ICON.cal}<span>Für den Termin <b>${esc(appt.title)}</b> · ${esc(dayLabel(isoDay(appt.starts_at), true))}, ${hm(appt.starts_at)} Uhr</span></p>` : ""}
-    <label class="f">Zeitraum</label>
-    <div class="seg small" role="group" aria-label="Zeitraum">${[7, 30, 90].map((d) => `<button type="button" data-rd="${d}" class="${d === days ? "on" : ""}" aria-pressed="${d === days}">${d} Tage</button>`).join("")}</div>
-    <p class="muted small rep-cnt" id="rep-cnt"></p>
-    <label class="f">Was soll in den Bericht?</label>
-    <div class="card prefs rep-secs">${REP_SEC.map(([k, l]) => `<label class="switch"><span>${l}</span><input type="checkbox" data-rsec="${k}" ${sec[k] ? "checked" : ""}><i></i></label>`).join("")}</div>
-    <div class="rep-q ${sec.questions ? "" : "hidden"}" id="rep-qbox"><label class="f" for="rep-q">Fragen an den Arzt</label>
-      <textarea class="inp" id="rep-q" rows="4" maxlength="1500" placeholder="Eine Frage pro Zeile, z. B.&#10;Blutdruck morgens oft über 140 – Dosis anpassen?&#10;Wadenkrämpfe nachts – was hilft?">${esc(s.doctor_questions || "")}</textarea>
-      <p class="muted small">Wird für ${esc(s.name)} gespeichert – die Familie kann die Fragen bis zum Termin ergänzen.</p></div>
-    <p class="vnote">${ICON.shield}<span>Der Bericht listet eure Einträge auf. Die App bewertet die Zahlen nicht.</span></p>
-    <div id="pdf-out" class="pdf-out" aria-live="polite"></div>
-    <div class="btns"><button class="btn ghost" data-close>Schließen</button><button class="btn" id="rep-mk">${ICON.report}<span>PDF erstellen</span></button></div>`, "tall rep");
-  const ta = $("#rep-q", sh), out = $("#pdf-out", sh);
-  const count = () => {
-    const from = new Date(addDays(today(), -(days - 1)) + "T00:00:00").getTime(), n = (S.D.vitals || []).filter((v) => v.senior_id === sid && new Date(v.measured_at).getTime() >= from).length;
-    $("#rep-cnt", sh).textContent = `${fmtDate(addDays(today(), -(days - 1)))} – ${fmtDate(today())} · ${n} ${n === 1 ? "Messung" : "Messungen"} · ${sMeds(sid).length} Medikamente im Plan`;
-  };
-  count();
-  $$("[data-rd]", sh).forEach((b) => (b.onclick = () => { days = Number(b.dataset.rd); $$("[data-rd]", sh).forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); }); count(); out.innerHTML = ""; }));
-  $$("[data-rsec]", sh).forEach((i) => (i.onchange = () => { sec[i.dataset.rsec] = i.checked; localStorage.setItem("pf-rep-sec", JSON.stringify(sec)); $("#rep-qbox", sh).classList.toggle("hidden", !sec.questions); out.innerHTML = ""; }));
-  const saveQ = async () => { const q = ta.value.trim(); if (q === (s.doctor_questions || "").trim()) return; await call("profile_save", { id: sid, doctor_questions: q }); s.doctor_questions = q || null; };
-  ta.addEventListener("change", () => saveQ().catch((e) => toast(e.message, 4200)));
-  $$("[data-rs]", sh).forEach((b) => (b.onclick = async () => { if (b.dataset.rs === sid) return; await saveQ().catch(() => {}); sh.__close(); reportSheet(b.dataset.rs); }));
-  $("#rep-mk", sh).onclick = (e) => busy(e.currentTarget, async () => {
-    if (!Object.values(sec).some(Boolean)) throw new Error("Bitte mindestens einen Abschnitt auswählen");
-    if (sec.questions) await saveQ();
-    const fromDay = addDays(today(), -(days - 1)), fromIso = new Date(fromDay + "T00:00:00").toISOString();
-    const [L, R] = await Promise.all([needPdf(), sec.adh || sec.journal ? API.report(S.fid, fromIso, fromDay, (S.D.meds || []).filter((m) => m.senior_id === sid).map((m) => m.id)) : { doses: [], care: [] }]);
-    const blob = L.report(reportModel(sid, days, sec, R, appt));
-    pdfOut(out, blob, `Arzt-Bericht-${fileSafe(s.name)}-${today()}-${days}Tage.pdf`);
-  }).catch(() => {});
-}
 function bindTaskRows(root, closeFirst) {
   $$("[data-tick]", root).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); tick(b.dataset.tick, b); }));
   $$("[data-task]", root).forEach((el) => {
@@ -3351,13 +2918,11 @@ function bindPage(pg, id) {
   $$("[data-contact]", root).forEach((b) => (b.onclick = () => contactSheet(b.dataset.contact)));
   $$("[data-go]", root).forEach((el) => { el.onclick = (e) => { if (e.target.closest("button,a") && e.target.closest("button,a") !== el) return; location.hash = el.dataset.go; }; el.onkeydown = (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); location.hash = el.dataset.go; } }; });
   const cs = $("#csearch", root); if (cs) cs.oninput = () => { const q = cs.value.trim().toLowerCase(); let n = 0; $$(".crow", root).forEach((r) => { const hit = !q || r.dataset.q.includes(q); r.hidden = !hit; n += hit ? 1 : 0; }); $$(".cgroup", root).forEach((g) => (g.hidden = !$$(".crow", g).some((r) => !r.hidden))); $("#c-none", root).hidden = n > 0; };
-  bindNotes(root); bindPlanNotes(root); bindDoses(root); bindHandoff(root); bindJournal(root);
+  bindNotes(root); bindPlanNotes(root); bindHandoff(root); bindJournal(root);
   if (pg === "home") bindHome(root);
   $$("[data-act]", root).forEach((b) => (b.onclick = () => act(b.dataset.act, b)));
   $$("[data-tf]", root).forEach((b) => (b.onclick = () => { S.taskFilter = b.dataset.tf; localStorage.setItem("pf-plan-f", b.dataset.tf); render(true); }));
   $$("[data-ts]", root).forEach((b) => (b.onclick = () => { S.taskSenior = b.dataset.ts; render(true); }));
-  $$("[data-vs]", root).forEach((b) => (b.onclick = () => { S.vSen = b.dataset.vs; render(true); }));
-  $$("[data-vital]", root).forEach((b) => (b.onclick = () => vitalSheet(b.dataset.sid, b.dataset.vital)));
   $$("[data-pday]", root).forEach((b) => (b.onclick = () => { S.planDay = S.planDay === b.dataset.pday ? "" : b.dataset.pday; render(true); }));
   const ws = $("#wkstrip", root);
   if (ws) { ws.scrollLeft = S.wkScroll || 0; ws.addEventListener("scroll", () => (S.wkScroll = ws.scrollLeft), { passive: true }); }
@@ -3379,11 +2944,8 @@ async function act(a, el) {
     case "new-task": return taskForm({}, { senior_id: el.dataset.sid || S.taskSenior || null, due_date: today() });
     case "new-appt": return apptForm({}, { senior_id: el.dataset.sid || null, day: today() });
     case "new-contact": return contactForm({}, {});
-    case "new-med-any": return S.D.seniors.length ? medForm(null, {}) : seniorForm();
     case "settings": return settingsSheet();
     case "plan-for": S.taskSenior = el.dataset.sid || ""; S.taskFilter = "open"; S.planDay = ""; if (!myCare().length) { S.calOpen = true; S.calDay = ""; } location.hash = "#/plan"; return;
-    case "new-vital": return vitalForm(null, { senior_id: el.dataset.sid || vSid(), kind: el.dataset.kind || undefined });
-    case "glu-unit": return gluUnitSheet();
     case "aid": return aidSheet();
     case "journal-add": return entrySheet(el.dataset.sid || (route().page === "person" ? route().id : ""));
     case "journal-for": { const J = jState(); J.sen = el.dataset.sid || ""; J.view = "day"; J.mem = ""; location.hash = "#/tagebuch"; return; }
@@ -3392,10 +2954,8 @@ async function act(a, el) {
     case "privacy": return privacySheet();
     case "consent": return consentSheet(el?.dataset?.sid || "");
     case "add-senior": return seniorForm();
-    case "new-med": return medForm(null, { senior_id: el.dataset.sid });
     case "edit-senior": return seniorForm(senior(el.dataset.id));
     case "edit-profile": return profileForm(senior(el.dataset.id));
-    case "report": return reportSheet(el.dataset.sid || vSid());
     case "sos-print": return;
     case "new-code": if (await confirmSheet("Neuen Code erzeugen?", "Der alte Einladungslink funktioniert danach nicht mehr.", "Neuer Code", false)) { await busy(null, () => call("new_invite_code")).catch(() => {}); await reload(); } return;
     case "password": return passwordSheet();
@@ -3459,8 +3019,8 @@ const roleName = (m) => m.role === "admin" ? "Admin" : m.role === "senior" ? `Se
 // Admin: Rolle eines Mitglieds wählen – Admin, Mithelfer oder Senior (große, vereinfachte Ansicht für die gepflegte Person selbst)
 function roleSheet(m) {
   let r = m.role, sid = m.senior_id || (S.D.seniors.length === 1 ? S.D.seniors[0].id : "");
-  const R = [["admin", "Admin", "Verwaltet Mitglieder, Personen und Einladungen"], ["helper", "Mithelfer", "Aufgaben, Termine, Medikamente, Kontakte, Tagebuch"],
-    ["senior", "Senior", "Große, einfache Ansicht für die gepflegte Person selbst: eigene Medikamente abhaken, Befinden, Werte, Anrufen"]];
+  const R = [["admin", "Admin", "Verwaltet Mitglieder, Personen und Einladungen"], ["helper", "Mithelfer", "Aufgaben, Termine, Notizen, Kontakte, Tagebuch"],
+    ["senior", "Senior", "Große, einfache Ansicht für die gepflegte Person selbst: eigene Notizen, Befinden, Anrufen"]];
   const draw = () => `<h2>Rolle von ${esc(m.display_name)}</h2>
     <div class="card list-card role-pick">${R.map(([k, l, d]) => `<label class="mrow rp"><input type="radio" name="role" value="${k}" ${r === k ? "checked" : ""}><span><b>${l}</b><small class="muted">${d}</small></span></label>`).join("")}</div>
     ${r === "senior" ? `<label class="f" for="rp-sid">Wer benutzt dieses Konto?</label><select class="inp" id="rp-sid"><option value="">Bitte wählen …</option>${S.D.seniors.map((s) => opt(s.id, s.name, s.id === sid)).join("")}</select>

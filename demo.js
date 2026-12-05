@@ -332,16 +332,6 @@ window.PF_DEMO_BACKEND = function (C) {
       case "vital_save":
       case "vital_delete":
         fail("Das gibt es nicht mehr. Lege stattdessen eine Notiz an.");
-      case "dose_give_removed": {
-        role(fid, me.id);
-        const med = db.meds.find((m) => m.id === b.medication_id && m.family_id === fid) || fail("Medikament nicht gefunden");
-        if (![today(), addDays(today(), -1)].includes(b.day) || !med.times.includes(b.slot)) fail("Ungültige Einnahme");
-        let d = db.doses.find((x) => x.medication_id === med.id && x.day === b.day && x.slot === b.slot);
-        if (d?.given_at) fail("Wurde schon gegeben");
-        if (!d) { d = { id: uuid(), family_id: fid, medication_id: med.id, day: b.day, slot: b.slot, scheduled_at: new Date(`${b.day}T${b.slot}:00`).toISOString(), missed_notified_at: null, created_at: now() }; db.doses.push(d); }
-        Object.assign(d, { given_by: me.id, given_at: now() }, doneBy(fid, me.id, b.done_by));
-        save(); return { dose: d };
-      }
       case "done_by_set": {
         const my = role(fid, me.id);
         const T = { dose: ["doses", "given_by", "given_at"], task: ["tasks", "completed_by", "completed_at"], vital: ["vitals", "created_by", "created_at"], care: ["care", "author_id", "created_at"] }[b.what] || fail("Unbekannter Eintrag");
@@ -349,11 +339,6 @@ window.PF_DEMO_BACKEND = function (C) {
         if (!e || !e[T[2]] || (T[0] === "tasks" && e.status !== "done")) fail("Eintrag nicht gefunden");
         if (e[T[1]] !== me.id && my !== "admin") fail("Nur wer es eingetragen hat (oder ein Admin) kann das ändern");
         Object.assign(e, doneBy(fid, me.id, b.done_by ?? { kind: "self" })); save(); return { row: e };
-      }
-      case "dose_undo": {
-        const my = role(fid, me.id), d = db.doses.find((x) => x.id === b.id && x.family_id === fid && x.given_at) || fail("Keine Gabe gefunden");
-        if (d.given_by !== me.id && my !== "admin") fail("Nur wer es eingetragen hat (oder ein Admin)");
-        d.given_by = null; d.given_at = null; Object.assign(d, DONE0); break;
       }
       case "profile_save": {
         role(fid, me.id); inFam("seniors", b.id, fid);
@@ -364,28 +349,6 @@ window.PF_DEMO_BACKEND = function (C) {
         if (!Object.keys(up).length) fail("Nichts zu speichern");
         if (Object.keys(up).some((k) => k !== "doctor_questions")) Object.assign(up, { profile_updated_by: me.id, profile_updated_at: now() });
         Object.assign(db.seniors.find((x) => x.id === b.id), up); break;
-      }
-      case "vital_save_removed": {
-        const my = role(fid, me.id); inFam("seniors", b.senior_id, fid); if (!b.senior_id) fail("Für wen wurde gemessen?");
-        const R = { bp: [50, 260], glucose: [10, 700], weight: [20, 300], temp: [33, 43], spo2: [50, 100] }, NM = { bp: "Oberer Wert (systolisch)", glucose: "Blutzucker", weight: "Gewicht", temp: "Temperatur", spo2: "Sauerstoff" };
-        if (!R[b.kind]) fail("Unbekannte Messart");
-        const num = (v, lo, hi, what, dec) => { if (v == null || String(v).trim() === "") return null; const n = Number(String(v).trim().replace(",", ".")); if (!isFinite(n) || n < lo || n > hi) fail(`${what}: bitte einen Wert zwischen ${String(lo).replace(".", ",")} und ${String(hi).replace(".", ",")} eintragen`); const f = 10 ** dec; return Math.round(n * f) / f; };
-        const dec = b.kind === "weight" || b.kind === "temp" ? 1 : 0;
-        const v1 = num(b.v1, ...R[b.kind], NM[b.kind], dec); if (v1 == null) fail(NM[b.kind] + " fehlt");
-        let v2 = null, pulse = null, context = null;
-        if (b.kind === "bp") { v2 = num(b.v2, 30, 160, "Unterer Wert (diastolisch)", 0); if (v2 == null) fail("Unterer Wert (diastolisch) fehlt"); if (v1 <= v2) fail("Der obere Wert muss größer als der untere sein"); }
-        if (b.kind === "bp" || b.kind === "spo2") pulse = num(b.pulse, 25, 230, "Puls", 0);
-        if (b.kind === "glucose") context = ["fasting", "before_meal", "after_meal", "bedtime", "other"].includes(b.context) ? b.context : "other";
-        const at = b.measured_at ? new Date(b.measured_at) : new Date(); if (isNaN(at)) fail("Zeitpunkt ungültig");
-        if (at.getTime() > Date.now() + 10 * 60000) fail("Der Zeitpunkt liegt in der Zukunft");
-        if (at.getTime() < Date.now() - 366 * 864e5) fail("Der Zeitpunkt liegt mehr als ein Jahr zurück");
-        const row = { senior_id: b.senior_id, kind: b.kind, v1, v2, pulse, context, note: str(b.note, 300), measured_at: at.toISOString(), updated_at: now(), ...("done_by" in b ? doneBy(fid, me.id, b.done_by) : {}) };
-        if (b.id) { const e = db.vitals.find((x) => x.id === b.id && x.family_id === fid); if (!e) fail("Messwert nicht gefunden"); if (e.created_by !== me.id && my !== "admin") fail("Nur eigene Messwerte ändern"); Object.assign(e, row); save(); return { vital: e }; }
-        const v = { id: uuid(), family_id: fid, created_by: me.id, created_at: now(), ...row }; db.vitals.push(v); save(); return { vital: v };
-      }
-      case "vital_delete": {
-        const my = role(fid, me.id); const e = db.vitals.find((x) => x.id === b.id && x.family_id === fid); if (!e) fail("Messwert nicht gefunden");
-        if (e.created_by !== me.id && my !== "admin") fail("Nur eigene Messwerte löschen"); db.vitals = db.vitals.filter((x) => x.id !== b.id); break;
       }
       case "care_add": {
         role(fid, me.id); inFam("seniors", b.senior_id, fid);
@@ -558,14 +521,6 @@ window.PF_DEMO_BACKEND = function (C) {
         handoffs: own(f("handoffs")).filter((h) => h.created_at < Bs && (!h.ended_at || h.ended_at >= A)), tasks: own(f("tasks")).filter((t) => t.status === "done" && inR(t.completed_at)), appts: own(f("appts")).filter((a) => inR(a.starts_at)), vitals: own(f("vitals")).filter((v) => inR(v.measured_at)) }));
     },
     // Arzt-Bericht: Einnahmen und Befinden für einen längeren Zeitraum (nur lesen)
-    async report(fid, fromIso, fromDay) {
-      const mem = db.members.find((m) => m.family_id === fid && m.user_id === sess()?.uid);
-      if (!mem || memStatus(mem) !== "approved") throw new Error("Kein Zugriff");
-      const sid = mem.role === "senior" ? mem.senior_id : null;
-      const medIds = new Set(db.meds.filter((m) => m.family_id === fid && (!sid || m.senior_id === sid)).map((m) => m.id));
-      const f = (k) => db[k].filter((x) => x.family_id === fid);
-      return delay(clone({ doses: f("doses").filter((d) => d.day >= fromDay && (!sid || medIds.has(d.medication_id))), care: f("care").filter((c) => c.created_at >= fromIso && (!sid || c.senior_id === sid)).sort((a, b) => b.created_at.localeCompare(a.created_at)) }));
-    },
     realtime(fid, cb) { const f = () => cb(); listeners.add(f); return () => listeners.delete(f); },
     async photoUrls(fid, paths) { return (await B.fn("media_urls", { family_id: fid, paths })).urls; },
     reset() { localStorage.removeItem(KEY); localStorage.removeItem(SKEY); localStorage.removeItem("pf-fid"); db = blank(); },
