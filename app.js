@@ -2957,7 +2957,7 @@ function sosOffline(snap, sel) {
 // PDF-Bausteine erst bei Bedarf laden (lokal, vom Service Worker auch offline vorgehalten)
 let pdfLib = null;
 const loadScript = (src) => new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(new Error("PDF-Baustein konnte nicht geladen werden – bitte Verbindung prüfen")); document.head.appendChild(s); });
-const needPdf = () => (pdfLib ||= (window.jspdf ? Promise.resolve() : loadScript("vendor/jspdf.umd.min.js")).then(() => (window.PF_PDF ? 0 : loadScript("pdf.js?v=1796495452"))).then(() => window.PF_PDF).catch((e) => { pdfLib = null; throw e; }));
+const needPdf = () => (pdfLib ||= (window.jspdf ? Promise.resolve() : loadScript("vendor/jspdf.umd.min.js")).then(() => (window.PF_PDF ? 0 : loadScript("pdf.js?v=1796496982"))).then(() => window.PF_PDF).catch((e) => { pdfLib = null; throw e; }));
 const fileSafe = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "");
 // Ergebnis: Teilen (iPhone: „In Dateien sichern“, AirDrop, Mail …), Öffnen, Herunterladen
 function pdfOut(box, blob, name) {

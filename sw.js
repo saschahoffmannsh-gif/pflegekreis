@@ -1,7 +1,7 @@
 /* Pflegekreis Service Worker: Push + einfacher Offline-Cache (App-Shell) */
-const CACHE = "pf-1796495452";
+const CACHE = "pf-1796496982";
 // Notfallkarte offline: PDF-Bausteine liegen mit im Cache
-const SHELL = ["./", "app.css?v=1796495452", "theme-b.css?v=1796495452", "app.js?v=1796495452", "fonts/PlusJakartaSans.ttf", "fonts/inter-var.woff2", "demo.js?v=1796495452", "config.js?v=1796495452", "vendor/supabase.js", "icons/logo.svg?v=2", "icons/spoo-mark.webp?v=s2", "icons/spoo-word.webp?v=s2", "icons/icon-192.png?v=2", "avatars/p1.svg", "manifest.webmanifest", "pdf.js?v=1796495452", "partners.js?v=1796495452", "vendor/jspdf.umd.min.js"];
+const SHELL = ["./", "app.css?v=1796496982", "theme-b.css?v=1796496982", "app.js?v=1796496982", "fonts/PlusJakartaSans.ttf", "fonts/inter-var.woff2", "demo.js?v=1796496982", "config.js?v=1796496982", "vendor/supabase.js", "icons/logo.svg?v=2", "icons/spoo-mark.webp?v=s2", "icons/spoo-word.webp?v=s2", "icons/icon-192.png?v=2", "avatars/p1.svg", "manifest.webmanifest", "pdf.js?v=1796496982", "partners.js?v=1796496982", "vendor/jspdf.umd.min.js"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => {})); self.skipWaiting(); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener("fetch", (e) => {

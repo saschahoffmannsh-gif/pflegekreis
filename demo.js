@@ -552,22 +552,19 @@ window.PF_DEMO_BACKEND = function (C) {
       db.members.push({ family_id: fid, user_id: sa, role: "admin", joined_at: ago(480) }, { family_id: fid, user_id: ka, role: "helper", joined_at: ago(470) }, { family_id: fid, user_id: jo, role: "helper", joined_at: ago(300) });
       const hi = uuid(), we = uuid();
       db.seniors.push({ id: hi, family_id: fid, name: "Oma Hilde", address: "Ahornweg 12, 50667 Köln", info: "Ahornweg 12, 1. OG\nErsatzschlüssel bei Nachbarin Frau Kurz", color: 0, created_at: ago(480),
-          allergies: "Penicillin, Pflaster (Hautrötung)", mobility: "Rollator in der Wohnung, draußen nur mit Begleitung. Treppe langsam, Handlauf rechts.", likes: "Morgens Tee statt Kaffee, Schlager im Radio, Spaziergang im Park", dislikes: "Laute Musik, zu warmes Essen, wenn man sie hetzt", profile_updated_by: ka, profile_updated_at: ago(30),
-          birthdate: "1941-03-14", blood_type: "A+", diagnoses: "Diabetes Typ 2 (Tabletten)\nBluthochdruck\nLeichte Demenz – braucht Ruhe und kurze Sätze", directive: "Patientenverfügung im blauen Ordner, Wohnzimmerschrank. Vorsorgevollmacht: Sascha", doctor_questions: "Blutdruck morgens öfter über 140 – Ramipril anpassen?\nWadenkrämpfe nachts – Magnesium weiter nehmen?" },
+          mobility: "Rollator in der Wohnung, draußen nur mit Begleitung. Treppe langsam, Handlauf rechts.", likes: "Morgens Tee statt Kaffee, Schlager im Radio, Spaziergang im Park", dislikes: "Laute Musik, zu warmes Essen, wenn man sie hetzt", profile_updated_by: ka, profile_updated_at: ago(30) },
         { id: we, family_id: fid, name: "Opa Werner", address: "Ahornweg 12, 50667 Köln", info: "Wohnt mit Oma Hilde im Ahornweg 12\nTagespflege „Am Park“ Mo–Fr 9–16 Uhr", color: 1, created_at: ago(470),
-          allergies: null, mobility: "Rollstuhl, kann kurz stehen", likes: "Fußball, Kreuzworträtsel", dislikes: null, profile_updated_by: jo, profile_updated_at: ago(100),
-          birthdate: "1938-11-02", blood_type: null, diagnoses: "Vorhofflimmern – nimmt Blutverdünner\nHerzschwäche", directive: null, doctor_questions: null });
+          mobility: "Rollstuhl, kann kurz stehen", likes: "Fußball, Kreuzworträtsel", dislikes: null, profile_updated_by: jo, profile_updated_at: ago(100) });
       // Zweiter Haushalt: Tante Gerda lebt allein in der Lindenstraße
       const ge = uuid();
       db.seniors.push({ id: ge, family_id: fid, name: "Tante Gerda", address: "Lindenstr. 4, 50668 Köln", info: "Lebt allein, 1. OG – Klingel „Brandt“", color: 2, created_at: ago(200),
-        allergies: null, mobility: "Geht am Stock, Treppe mit Hilfe", likes: "Kreuzworträtsel, Kaffee mit Milch", dislikes: null, profile_updated_by: sa, profile_updated_at: ago(150),
-        birthdate: "1947-05-20", blood_type: null, diagnoses: "Beginnende Demenz", directive: null, doctor_questions: null });
+        mobility: "Geht am Stock, Treppe mit Hilfe", likes: "Kreuzworträtsel, Kaffee mit Milch", dislikes: null, profile_updated_by: sa, profile_updated_at: ago(150) });
       // Demo: Einverständnis bereits bestätigt (Oma/Opa selbst, Gerda über Vollmacht) – der Nachfrage-Hinweis erscheint nur bei unbestätigten Personen
       db.seniors.filter((x) => x.family_id === fid).forEach((x) => Object.assign(x, { consent_at: x.created_at, consent_by: sa, consent_source: x.id === ge ? "proxy" : "self", consent_version: "2026-12-01" }));
       const t0 = today(), at = (d, h, m = 0) => { const x = new Date(addDays(t0, d) + "T12:00:00"); x.setHours(h, m, 0, 0); return x.toISOString(); };
       const a1 = uuid(), a2 = uuid(), a3 = uuid();
       const K = (o) => { const c = { id: uuid(), family_id: fid, org: null, address: null, phone: null, email: null, note: null, senior_id: null, created_by: sa, created_at: ago(200), updated_at: ago(200), ...o }; db.contacts.push(c); return c.id; };
-      const kWeber = K({ name: "Dr. Weber", category: "arzt", org: "Hausarztpraxis Dr. Weber", address: "Hauptstraße 5, 50667 Köln", phone: "0221 123456", email: "praxis@weber-beispiel.de", note: "Sprechstunde Mo–Fr 8–12 Uhr, Rezepte telefonisch bestellen", senior_id: hi });
+      const kWeber = K({ name: "Dr. Weber", category: "arzt", org: "Hausarztpraxis Dr. Weber", address: "Hauptstraße 5, 50667 Köln", phone: "0221 123456", email: "praxis@weber-beispiel.de", note: "Sprechstunde Mo–Fr 8–12 Uhr", senior_id: hi });
       K({ name: "Dr. Yılmaz", category: "facharzt", org: "Kardiologie am Ring", address: "Hohenzollernring 40, 50672 Köln", phone: "0221 778899", senior_id: we });
       K({ name: "Apotheke am Markt", category: "apotheke", address: "Marktplatz 2, 50667 Köln", phone: "0221 445566", note: "Liefert Mo–Sa nach Hause" });
       const kSonne = K({ name: "Pflegedienst Sonnenschein", category: "pflegedienst", org: "Ambulante Pflege", address: "Lindenallee 9, 50668 Köln", phone: "0221 990011", email: "team@sonnenschein-beispiel.de", senior_id: hi });
@@ -578,117 +575,49 @@ window.PF_DEMO_BACKEND = function (C) {
       SH(hi, kSonne, [1, 2, 3, 4, 5], "07:30", "08:15"); SH(hi, kSonne, [1, 2, 3, 4, 5, 6, 7], "19:00", "19:30");
       SH(we, kPark, [1, 2, 3, 4, 5], "08:30", "16:00"); SH(ge, kLinde, [1, 2, 3, 4, 5, 6, 7], "09:00", "09:30");
       K({ name: "Frau Kurz", category: "familie", org: "Nachbarin", phone: "0176 1234567", note: "Hat den Ersatzschlüssel", senior_id: hi });
-      db.appts.push({ id: a1, family_id: fid, senior_id: hi, title: "Hausarzt Dr. Weber", kind: "arzt", starts_at: at(1, 9, 30), ends_at: at(1, 10, 30), location: "Hauptstraße 5, 50667 Köln", contact_id: kWeber, notes: "Versichertenkarte mitnehmen", assignee_id: sa, created_by: sa, created_at: ago(50) },
+      // Vier Termine: heute, morgen, später in der Woche, einer ohne Zuständige.
+      db.appts.push(
+        { id: uuid(), family_id: fid, senior_id: we, title: "Physiotherapie", kind: "pflege", starts_at: at(0, 11), ends_at: at(0, 11, 45), location: "Praxis Lenz", notes: null, assignee_id: jo, created_by: jo, created_at: ago(60) },
+        { id: a1, family_id: fid, senior_id: hi, title: "Hausarzt Dr. Weber", kind: "arzt", starts_at: at(1, 9, 30), ends_at: at(1, 10, 30), location: "Hauptstraße 5, 50667 Köln", contact_id: kWeber, notes: "Versichertenkarte mitnehmen", assignee_id: sa, created_by: sa, created_at: ago(50) },
         { id: a2, family_id: fid, senior_id: we, title: "Geburtstagskaffee", kind: "besuch", starts_at: at(3, 15), ends_at: at(3, 17), location: "Ahornweg 12", notes: null, assignee_id: ka, created_by: ka, created_at: ago(40) },
-        { id: a3, family_id: fid, senior_id: hi, title: "Fußpflege", kind: "pflege", starts_at: at(6, 11), ends_at: null, location: null, notes: null, assignee_id: null, created_by: ka, created_at: ago(30) });
-      db.appts.push({ id: uuid(), family_id: fid, senior_id: ge, title: "Pflegedienst", kind: "pflege", starts_at: at(0, 9), ends_at: at(0, 9, 30), location: "Lindenstr. 4", notes: "Kommt jeden Morgen", assignee_id: null, created_by: sa, created_at: ago(60) },
-        { id: uuid(), family_id: fid, senior_id: we, title: "Physiotherapie", kind: "pflege", starts_at: at(0, 11), ends_at: at(0, 11, 45), location: "Praxis Lenz", notes: null, assignee_id: jo, created_by: jo, created_at: ago(60) });
+        { id: a3, family_id: fid, senior_id: hi, title: "Fußpflege", kind: "pflege", starts_at: at(5, 11), ends_at: null, location: null, notes: null, assignee_id: null, created_by: ka, created_at: ago(30) });
       const T = (o) => db.tasks.push({ id: uuid(), family_id: fid, senior_id: null, appointment_id: null, notes: null, assignee_id: null, status: "open", due_date: null, due_time: null, recurrence: "none", created_by: sa, created_at: ago(30), updated_at: ago(30), started_by: null, completed_by: null, completed_at: null, ...o });
-      T({ title: "Wäsche aufhängen", senior_id: hi, assignee_id: ka, due_date: t0, due_time: "08:00", recurrence: "daily", status: "done", completed_by: ka, completed_at: ago(3) });
-      T({ title: "Schlüssel hinterlegen", senior_id: hi, assignee_id: sa, due_date: t0, due_time: "19:00", recurrence: "daily" });
-      T({ title: "Einkaufen: Milch, Brot, Obst", senior_id: hi, assignee_id: jo, due_date: t0, status: "in_progress", started_by: jo, notes: "Liste hängt am Kühlschrank" });
+      T({ title: "Wäsche aufhängen", senior_id: hi, assignee_id: ka, due_date: t0, due_time: "08:00", status: "done", completed_by: ka, completed_at: ago(3) });
+      T({ title: "Schlüssel hinterlegen", senior_id: hi, assignee_id: sa, due_date: t0, due_time: "19:00" });
       T({ title: "Post holen", senior_id: we, due_date: t0 });
-      T({ title: "Begleitung zum Termin", senior_id: hi, appointment_id: a1, assignee_id: sa, due_date: addDays(t0, 1), due_time: "09:00" });
-      T({ title: "Geschenk besorgen", senior_id: we, appointment_id: a2, assignee_id: ka, due_date: addDays(t0, 2) });
-      T({ title: "Besuch machen", senior_id: we, assignee_id: jo, due_date: addDays(t0, 4), recurrence: "weekly" });
-      T({ title: "Pflegekasse anrufen (Antrag)", senior_id: hi, created_by: ka });
-      T({ title: "Einkauf bringen", senior_id: ge, assignee_id: sa, due_date: t0, due_time: "16:30" });
-      T({ title: "Müll rausbringen", senior_id: ge, due_date: t0 });
-      T({ title: "Blumen gießen", senior_id: hi, due_date: addDays(t0, -1), status: "done", completed_by: jo, completed_at: ago(20) });
       const tasks = db.tasks;
       db.notes.push({ id: uuid(), family_id: fid, senior_id: hi, task_id: null, author_id: ka, body: "Oma mag morgens lieber Tee als Kaffee.", created_at: ago(70) });
       const M = (o) => db.messages.push({ id: uuid(), family_id: fid, task_id: null, appointment_id: null, media_path: null, media_kind: null, media_mime: null, duration_s: null, ...o });
-      M({ task_id: tasks[1].id, author_id: ka, body: "Abends 1 Tablette Ramipril 5 mg und eine halbe Metformin – liegen in der Wochenbox im Küchenschrank.", created_at: ago(28) });
-      M({ task_id: tasks[1].id, author_id: sa, body: "Danke! Ich mach das heute. 👍", created_at: ago(27) });
-      M({ task_id: tasks[2].id, author_id: jo, body: "Bin um 16 Uhr da.", created_at: ago(1) });
-      M({ appointment_id: a1, author_id: ka, body: "Bitte Medikamentenplan und Versichertenkarte mitnehmen.", created_at: ago(20) });
-      M({ author_id: sa, body: "Wichtig: Der Termin beim Hausarzt wurde auf morgen 9:30 verschoben.", created_at: ago(30) });
-      M({ author_id: jo, body: "Opa hat nach euch gefragt und freut sich auf den Geburtstagskaffee am Samstag.", created_at: ago(26) });
-      M({ author_id: ka, body: "War heute Vormittag bei Oma – sie hatte einen guten Tag, wir waren eine Runde im Park. 🌷", created_at: ago(2) });
-      M({ author_id: sa, body: "Super, danke dir! Ich übernehme morgen die Begleitung zum Arzt.", created_at: ago(1.5) });
-      // Medikamente: relativ zur aktuellen Uhrzeit – eine gegeben, eine verpasst, eine offen (egal wann man die Demo öffnet)
-      const hh = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-      const q = (min) => { const d = new Date(Date.now() + min * 60000); d.setMinutes(Math.floor(d.getMinutes() / 15) * 15, 0, 0); return d; };
-      const sameDay = (d) => ymd(d) === t0;
-      const gSlot = sameDay(q(-180)) ? q(-180) : new Date(`${t0}T00:00:00`);
-      const mSlot = sameDay(q(-75)) ? q(-75) : new Date(`${t0}T00:15:00`);
-      const oSlot = sameDay(q(105)) ? q(105) : new Date(`${t0}T23:45:00`);
-      const Med = (o) => { const m = { id: uuid(), family_id: fid, active: true, notes: null, created_by: sa, created_at: ago(24 * 10), updated_at: ago(24 * 10), ...o }; db.meds.push(m); return m; };
-      const ram = Med({ senior_id: hi, name: "Ramipril", dosage: "5 mg · 1 Tablette", times: [...new Set([hh(gSlot), hh(oSlot)])].sort(), notes: "Liegt in der Wochenbox im Küchenschrank" });
-      Med({ senior_id: hi, name: "Vitamin D", dosage: "1000 IE", times: [hh(mSlot)] });
-      const Give = (med, slot, by, msg, carer = null) => {
-        const at = new Date(new Date(`${t0}T${slot}:00`).getTime() + 8 * 60000).toISOString();
-        const d = { id: uuid(), family_id: fid, medication_id: med.id, day: t0, slot, scheduled_at: new Date(`${t0}T${slot}:00`).toISOString(), given_by: by, given_at: at, missed_notified_at: null, created_at: at, ...(carer ? { done_by_kind: "carer", carer_contact_id: carer } : {}) };
-        db.doses.push(d);
-      };
-      Give(ram, hh(gSlot), ka, `💊 Katharina hat Ramipril 5 mg · 1 Tablette (${hh(gSlot)} Uhr) für Oma Hilde gegeben.`);
-      const met = Med({ senior_id: we, name: "Metformin", dosage: "500 mg", times: ["08:00", "18:00"], notes: "Gibt die Tagespflege – nur zur Info" });
-      for (const sl of met.times) if (new Date(`${t0}T${sl}:00`).getTime() < Date.now()) Give(met, sl, jo, null, sl === "08:00" ? kPark : null);
-      Med({ senior_id: ge, name: "Donepezil", dosage: "5 mg", times: ["20:00"], notes: "Abends vor dem Schlafen" });
-      // Übergabe: Kurz-Einträge + Protokoll
+      M({ task_id: tasks.find((t) => t.title === "Schlüssel hinterlegen").id, author_id: sa, body: "Ich lege ihn heute Abend bei Frau Kurz ab.", created_at: ago(2) });
+      M({ author_id: ka, body: "War heute Vormittag bei Oma – wir waren eine Runde im Park.", created_at: ago(2) });
+      // Eine Uhrzeit, die heute schon vorbei ist, damit „Jetzt“ genau diese Notiz zeigt.
+      const pastAt = new Date(Date.now() - 40 * 60000);
+      const pastSlot = ymd(pastAt) === t0 ? `${pad(pastAt.getHours())}:${pad(Math.floor(pastAt.getMinutes() / 15) * 15)}` : "00:00";
+      // Tagebuch: heute ein paar Zeilen, an den Vortagen je ein kurzer Besuch (die Woche bleibt belegt, ohne Messwerte).
       const E = (sid, kind, note, by, h) => db.care.push({ id: uuid(), family_id: fid, senior_id: sid, kind, note, author_id: by, created_at: ago(h) });
-      E(hi, "slept_well", null, ka, 5.5); E(hi, "ate_well", "Haferbrei mit Apfel", ka, 5); E(hi, "restless", "Hat zweimal nach Opa gefragt", ka, 3.2);
-      E(hi, "special", "Rechtes Knie etwas geschwollen – bitte beobachten", ka, 2.8); E(we, "mood_good", null, jo, 26);
-      db.handoffs.push({ id: uuid(), family_id: fid, senior_id: hi, taken_by: ka, from_user: jo, note: null, open_snapshot: { tasks: ["Einkaufen: Milch, Brot, Obst", "Medikament geben (morgens) · 08:00"], meds: [`${hh(gSlot)} Ramipril 5 mg · 1 Tablette`], appt: null }, created_at: ago(6), ended_at: null, ended_note: null });
-      // Tagebuch der letzten 6 Tage: wer war wann da, was wurde notiert, gegeben, erledigt (feste Uhrzeiten, damit es realistisch aussieht)
+      E(hi, "ate_well", "Tee und ein Brötchen", ka, 5);
+      E(hi, "mood_good", "Gut gelaunt beim Frühstück", ka, 4);
+      E(hi, "special", "Nachbarin Frau Kurz hat den Schlüssel gebracht", ka, 2.5);
+      E(hi, "restless", "Hat zweimal nach dem Spaziergang gefragt", ka, 1.5);
+      T({ title: "Bett beziehen", senior_id: hi, due_date: addDays(t0, -1), status: "done", completed_by: ka, completed_at: ago(26) });
+      db.handoffs.push({ id: uuid(), family_id: fid, senior_id: hi, taken_by: ka, from_user: jo, note: null, open_snapshot: { tasks: ["Schlüssel hinterlegen"], meds: [], appt: null }, created_at: ago(6), ended_at: null, ended_note: null });
       const AT = (d, h, m = 0) => { const x = new Date(addDays(t0, d) + "T00:00:00"); x.setHours(h, m, 0, 0); return x.toISOString(); };
-      const vit = db.meds.find((m) => m.name === "Vitamin D");
-      const plan = [ // [Tag, wer, von, bis, Einträge …]
-        [-1, sa, 8, 12.5, [["slept_bad", "War nachts zweimal wach", 8.25], ["ate_little", "Nur ein halbes Brötchen", 8.75], ["mood_good", "Kreuzworträtsel zusammen gemacht", 11]]],
-        [-1, jo, 15, 19, [["ate_well", "Kartoffelsuppe", 18], ["restless", "Wollte nach Hause zu Opa", 17.5]]],
-        [-2, ka, 7.5, 11, [["slept_well", null, 7.75], ["ate_well", "Rührei", 8.25]]],
-        [-2, sa, 16, 20, [["pain", "Rücken – Wärmekissen geholfen", 16.5], ["mood_good", null, 19]]],
-        [-3, jo, 9, 13, [["ate_well", null, 12], ["special", "Neue Brille abgeholt", 10.5]]],
-        [-3, ka, 17, 21, [["slept_well", null, 20.5]]],
-        [-4, ka, 8, 12, [["mood_good", "Gesungen beim Frühstück", 8.5], ["ate_well", null, 8.4]]],
-        [-5, sa, 10, 14, [["ate_little", null, 12.5], ["restless", null, 13]]],
-        [-5, jo, 17, 20, [["ate_well", "Nudeln", 18.5]]],
-        [-6, ka, 8, 13, [["slept_well", null, 8.1], ["ate_well", null, 8.6], ["mood_good", null, 11.5]]],
-      ];
       const hr = (d, f) => AT(d, Math.floor(f), Math.round((f % 1) * 60));
-      for (const [d, who, from, to, es] of [...plan].sort((a, b) => a[0] - b[0] || a[2] - b[2])) {
-        db.handoffs.push({ id: uuid(), family_id: fid, senior_id: hi, taken_by: who, from_user: null, note: null, open_snapshot: { tasks: [], meds: [], appt: null }, created_at: hr(d, from), ended_at: hr(d, to), ended_note: es.length > 1 ? "Alles ruhig, Tabletten für abends liegen bereit." : null });
-        for (const [kind, note, h] of es) db.care.push({ id: uuid(), family_id: fid, senior_id: hi, kind, note, author_id: who, created_at: hr(d, h) });
-      }
-      // Gaben der Vortage: wer gerade da war, hat abgehakt – vorgestern abends wurde Vitamin D vergessen
-      const pres = (d, h) => plan.find((x) => x[0] === d && h >= x[2] - 0.5 && h <= x[3] + 1)?.[1] || ka;
-      for (let d = -6; d <= -1; d++) for (const m of [ram, vit]) for (const sl of m.times) {
-        const day = addDays(t0, d), hh_ = Number(sl.slice(0, 2)) + Number(sl.slice(3)) / 60, sched = new Date(`${day}T${sl}:00`).toISOString();
-        if (d === -2 && m === vit) { db.doses.push({ id: uuid(), family_id: fid, medication_id: m.id, day, slot: sl, scheduled_at: sched, given_by: null, given_at: null, missed_notified_at: new Date(new Date(sched).getTime() + 31 * 60000).toISOString(), created_at: sched }); continue; }
-        const g = new Date(new Date(sched).getTime() + (6 + ((d * 7) % 11)) * 60000).toISOString();
-        const sonne = m === ram && (d === -4 || d === -6) && sl === ram.times[0]; // an zwei Tagen (erste Gabe) hat der Pflegedienst Ramipril gegeben
-        db.doses.push({ id: uuid(), family_id: fid, medication_id: m.id, day, slot: sl, scheduled_at: sched, given_by: pres(d, hh_), given_at: g, missed_notified_at: null, created_at: g, ...(sonne ? { done_by_kind: "carer", carer_contact_id: kSonne } : {}) });
-      }
-      for (let d = -6; d <= -1; d++) for (const sl of met.times) { // Metformin gibt die Tagespflege – Jonas hakt nach dem Anruf ab
-        const day = addDays(t0, d), sched = new Date(`${day}T${sl}:00`).toISOString(), g = new Date(new Date(sched).getTime() + 25 * 60000).toISOString();
-        db.doses.push({ id: uuid(), family_id: fid, medication_id: met.id, day, slot: sl, scheduled_at: sched, given_by: jo, given_at: g, missed_notified_at: null, created_at: g, ...(sl === "08:00" ? { done_by_kind: "carer", carer_contact_id: kPark } : {}) });
-      }
-      for (const [d, title, by, h] of [[-1, "Wäsche waschen", jo, 18.2], [-2, "Rezept abholen", sa, 17], [-3, "Fenster putzen", jo, 11.5], [-4, "Arzt anrufen", ka, 9], [-5, "Einkaufen", sa, 11], [-6, "Bettwäsche wechseln", ka, 10]])
-        T({ title, senior_id: hi, status: "done", due_date: addDays(t0, d), completed_by: by, completed_at: hr(d, h), created_at: hr(d - 1, 12) });
-      for (const [d, who, from, to, kind, note] of [[-1, ka, 14, 15.5, "mood_good", "Fußball geschaut, gut gelaunt"], [-3, sa, 15, 17, "ate_well", "Kuchen zum Kaffee"], [-5, jo, 14.5, 16, "slept_bad", "Laut Pflegekraft unruhige Nacht"]]) {
-        db.handoffs.push({ id: uuid(), family_id: fid, senior_id: we, taken_by: who, from_user: null, note: "Besuch", open_snapshot: { tasks: [], meds: [], appt: null }, created_at: hr(d, from), ended_at: hr(d, to), ended_note: null });
-        db.care.push({ id: uuid(), family_id: fid, senior_id: we, kind, note, author_id: who, created_at: hr(d, from + 0.5) });
-      }
-      // Messwerte: Oma Hilde (Diabetes Typ 2) – Blutdruck morgens, Zucker 2–3× täglich; Opa Werner Blutdruck + Gewicht
-      { let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-        const VT = (sid, kind, d, h, o, by) => { const at = hr(d, h); if (new Date(at).getTime() > Date.now()) return; db.vitals.push({ id: uuid(), family_id: fid, senior_id: sid, kind, v1: o.v1, v2: o.v2 ?? null, pulse: o.pulse ?? null, context: o.context ?? null, note: o.note ?? null, measured_at: at, created_by: by, created_at: at, updated_at: at }); };
-        const whoAt = (d, h) => (d === 0 ? (h < 12 ? ka : sa) : pres(d, h));
-        for (let d = -89; d <= 0; d++) {
-          const w = Math.sin(d / 9) * 6;
-          if (d % 2 === 0 || d > -14) VT(hi, "bp", d, 8.2, { v1: Math.round(134 + w + rnd() * 12 - 4 + (d === -1 ? 14 : 0)), v2: Math.round(82 + w / 2 + rnd() * 8 - 3), pulse: Math.round(70 + rnd() * 10) }, whoAt(d, 8));
-          if (d > -45 || d % 3 === 0) {
-            VT(hi, "glucose", d, 7.6, { v1: Math.round(112 + rnd() * 26 - 6 + (d === -2 ? 32 : 0)), context: "fasting" }, whoAt(d, 7.6));
-            if (d % 2 === 0 || d > -10) VT(hi, "glucose", d, 13.5, { v1: Math.round(150 + rnd() * 50 - 15 + (d === -3 ? 45 : 0)), context: "after_meal", note: d === -3 ? "Nach Kuchen" : null }, whoAt(d, 13.5));
-            if (d > -7) VT(hi, "glucose", d, 21.3, { v1: Math.round(128 + rnd() * 30 - 10), context: "bedtime" }, whoAt(d, 21));
-          }
-          if (d % 7 === 0) VT(hi, "weight", d, 8.4, { v1: Math.round((68.4 - d * 0.01 + rnd() * 0.6) * 10) / 10 }, whoAt(d, 8));
-          if (d % 3 === 0) VT(we, "bp", d, 15, { v1: Math.round(128 + rnd() * 14 - 5), v2: Math.round(78 + rnd() * 8 - 3), pulse: Math.round(66 + rnd() * 8) }, jo);
-          if (d % 14 === 0) VT(we, "weight", d, 15.2, { v1: Math.round((81.5 + rnd() * 0.8) * 10) / 10 }, jo);
-        }
-        VT(hi, "temp", -1, 9, { v1: 37.1 }, sa); VT(hi, "temp", -4, 8.5, { v1: 36.7 }, ka); VT(hi, "spo2", -1, 9.1, { v1: 96, pulse: 74 }, sa);
-      }
-      db.messages.sort((a, b) => a.created_at.localeCompare(b.created_at));
-      db.plans = db.meds.map((m) => ({ id: m.id, family_id: fid, senior_id: m.senior_id, title: (m.name + (m.dosage ? " " + m.dosage : "")).slice(0, 120), body: m.notes || "", category: "Medikamente", color: 0, recurrence: "daily", weekdays: [], times: [...(m.times || [])], start_date: t0, end_date: null, visibility: "family", members: [], paused: m.active === false, remind: true, created_by: sa, created_at: m.created_at }));
+      const visit = (d, sid, who, from, to, kind, note) => {
+        db.handoffs.push({ id: uuid(), family_id: fid, senior_id: sid, taken_by: who, from_user: null, note: null, open_snapshot: { tasks: [], meds: [], appt: null }, created_at: hr(d, from), ended_at: hr(d, to), ended_note: null });
+        if (kind) db.care.push({ id: uuid(), family_id: fid, senior_id: sid, kind, note, author_id: who, created_at: hr(d, from + 0.4) });
+      };
+      visit(-1, hi, sa, 9, 11, "mood_good", "Spaziergang im Park");
+      visit(-1, hi, jo, 16, 18, null, null);
+      visit(-2, hi, ka, 10, 12, "ate_well", "Mittagessen zusammen");
+      visit(-3, hi, jo, 9, 11, "special", "Neue Brille abgeholt");
+      visit(-4, hi, ka, 15, 17, "mood_good", "Radio gehört");
+      visit(-5, we, sa, 14, 16, "mood_good", "Fußball geschaut");
+      const P = (o) => db.plans.push({ id: uuid(), family_id: fid, senior_id: null, body: "", category: "", color: 0, recurrence: "once", weekdays: [], times: [], start_date: t0, end_date: null, visibility: "family", members: [], paused: false, remind: false, created_by: sa, created_at: ago(20), updated_at: ago(20), ...o });
+      P({ senior_id: hi, title: "Tee aufsetzen", body: "Oma trinkt morgens lieber Tee als Kaffee.", category: "Haushalt", color: 3, recurrence: "once", times: [pastSlot] });
+      P({ senior_id: we, title: "Kreuzworträtsel bereitlegen", category: "Besuch", color: 1, recurrence: "once", times: [pastSlot] });
+      P({ senior_id: ge, title: "Einkauf bringen", body: "Milch und Brot, Liste hängt am Kühlschrank.", category: "Besorgung", color: 2, recurrence: "once", times: [] });
+      P({ title: "Besuchsplan prüfen", body: "Wer ist am Wochenende da?", category: "Organisation", color: 4, recurrence: "once", times: [] });
       db.users.forEach((u, i) => { if (!u.avatar_preset && !u.avatar_url) u.avatar_preset = (i % 6) + 1; });
       db.planDone = [];
       localStorage.setItem(SKEY, JSON.stringify({ uid: sa })); localStorage.setItem("pf-fid", fid); localStorage.setItem("pf-known", "1");
