@@ -448,6 +448,23 @@ window.PF_DEMO_BACKEND = function (C) {
       case "prefs_save": db.prefs = db.prefs.filter((p) => p.user_id !== me.id); db.prefs.push({ user_id: me.id, ...b.prefs }); break;
       case "subscribe": case "unsubscribe": return { ok: true };
       case "test_push": return { sent: 0 };
+      case "avatar_save": {
+        if (b.clear) { me.avatar_url = ""; me.avatar_path = ""; me.avatar_preset = null; break; }
+        const pre = Number(b.preset);
+        if (pre >= 1 && pre <= 6) { me.avatar_preset = pre; me.avatar_url = ""; me.avatar_path = ""; break; }
+        const jpeg = String(b.jpeg || "");
+        if (!/^data:image\/jpeg;base64,/.test(jpeg) || jpeg.length > 400000 || jpeg.length < 80) fail("Bitte ein kleineres JPEG");
+        me.avatar_url = jpeg; me.avatar_path = "u/" + me.id + ".jpg"; me.avatar_preset = null; break;
+      }
+      case "senior_avatar_save": {
+        admin(fid, me.id); const s = db.seniors.find((x) => x.id === b.id && x.family_id === fid); if (!s) fail("Person nicht gefunden");
+        if (b.clear) { s.avatar_url = ""; s.avatar_path = ""; s.avatar_preset = null; break; }
+        const pre = Number(b.preset);
+        if (pre >= 1 && pre <= 6) { s.avatar_preset = pre; s.avatar_url = ""; s.avatar_path = ""; break; }
+        const jpeg = String(b.jpeg || "");
+        if (!/^data:image\/jpeg;base64,/.test(jpeg) || jpeg.length > 400000) fail("Bitte ein kleineres JPEG");
+        s.avatar_url = jpeg; s.avatar_path = `s/${fid}/${s.id}.jpg`; s.avatar_preset = null; break;
+      }
       case "delete_account": {
         if (String(b.confirm || "").trim().toLowerCase() !== me.username) fail("Bitte deinen Benutzernamen zur Bestätigung eingeben");
         for (const m of db.members.filter((x) => x.user_id === me.id)) {
@@ -493,7 +510,7 @@ window.PF_DEMO_BACKEND = function (C) {
       const own = (rows, key = "senior_id") => sid ? rows.filter((x) => x[key] === sid) : rows;
       const meds = own(f("meds")), medIds = new Set(meds.map((m) => m.id));
       return clone({
-        members: f("members").filter((m) => !sid || memStatus(m) === "approved").map((m) => { const u = db.users.find((x) => x.id === m.user_id) || {}; return { ...m, status: memStatus(m), display_name: u.display_name || "?", username: u.username || "" }; }),
+        members: f("members").filter((m) => !sid || memStatus(m) === "approved").map((m) => { const u = db.users.find((x) => x.id === m.user_id) || {}; return { ...m, status: memStatus(m), display_name: u.display_name || "?", username: u.username || "", avatar_preset: u.avatar_preset || null, avatar_url: u.avatar_url || "", avatar_path: u.avatar_path || "" }; }),
         seniors: own(f("seniors"), "id"),
         tasks: own(f("tasks")).filter((t) => t.status !== "done" || t.completed_at >= since),
         appts: own(f("appts")).sort((a, b) => a.starts_at.localeCompare(b.starts_at)),
@@ -672,6 +689,7 @@ window.PF_DEMO_BACKEND = function (C) {
       }
       db.messages.sort((a, b) => a.created_at.localeCompare(b.created_at));
       db.plans = db.meds.map((m) => ({ id: m.id, family_id: fid, senior_id: m.senior_id, title: (m.name + (m.dosage ? " " + m.dosage : "")).slice(0, 120), body: m.notes || "", category: "Medikamente", color: 0, recurrence: "daily", weekdays: [], times: [...(m.times || [])], start_date: t0, end_date: null, visibility: "family", members: [], paused: m.active === false, remind: true, created_by: sa, created_at: m.created_at }));
+      db.users.forEach((u, i) => { if (!u.avatar_preset && !u.avatar_url) u.avatar_preset = (i % 6) + 1; });
       db.planDone = [];
       localStorage.setItem(SKEY, JSON.stringify({ uid: sa })); localStorage.setItem("pf-fid", fid); localStorage.setItem("pf-known", "1");
       save();

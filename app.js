@@ -277,7 +277,27 @@ const hue = (id) => SENIOR_COLORS[[...String(id)].reduce((a, c) => a + c.charCod
 // Mitgliederfarben: eigene, kräftigere Palette (≠ Personenfarben), stabil nach Beitrittsreihenfolge
 const MEMBER_COLORS = ["#B4532A", "#2D6CA8", "#7448A8", "#23784F", "#A83C66", "#8A6508", "#17788A", "#4F5DB8"];
 const mHue = (id) => { const i = (S.D?.members || []).findIndex((m) => m.user_id === id); return i >= 0 ? MEMBER_COLORS[i % MEMBER_COLORS.length] : MEMBER_COLORS[[...String(id)].reduce((a, c) => a + c.charCodeAt(0), 0) % MEMBER_COLORS.length]; };
-const ava = (id, size = "") => `<span class="ava ${size}" style="background:${mHue(id)}">${esc(initials(nmPlain(id)))}</span>`;
+const AVATAR_PRESETS = 6;
+const avatarSrcOf = (row) => {
+  if (!row) return "";
+  const url = row.avatar_url || "";
+  if (url) return `<img class="av" src="${esc(url)}" alt="">`;
+  const p = Number(row.avatar_preset);
+  if (p >= 1 && p <= AVATAR_PRESETS) return `<img class="av" src="avatars/p${p}.svg" alt="">`;
+  return "";
+};
+const memberFace = (id) => {
+  const m = (S.D?.members || []).find((x) => x.user_id === id);
+  if (id !== S.uid || !S.me) return m;
+  const photo = m?.avatar_url || S.me.avatar_url || "";
+  return { ...(m || {}), display_name: S.me.display_name || m?.display_name, avatar_url: photo, avatar_preset: photo ? null : (m?.avatar_preset || S.me.avatar_preset || null) };
+};
+const ava = (id, size = "") => {
+  const face = memberFace(id);
+  const pic = avatarSrcOf(face);
+  if (pic) return `<span class="ava haspic ${size}" style="--pc:${mHue(id)}">${pic}</span>`;
+  return `<span class="ava ${size}" style="background:${mHue(id)}">${esc(initials(nmPlain(id)))}</span>`;
+};
 // ---------- „Erledigt von“ (Phase 27): ich · Pflegedienst (Kontakt, ohne Konto) · anderes Familienmitglied ----------
 // Eingetragen hat es weiterhin, wer abhakt (given_by / completed_by / created_by / author_id); done_by_* sagt, wer es gemacht hat.
 const DONE_T = { dose: ["doses", "given_by", "given_at"], task: ["tasks", "completed_by", "completed_at"], vital: ["vitals", "created_by", "measured_at"], care: ["care", "author_id", "created_at"] };
@@ -408,8 +428,11 @@ function illu(kind, t) {
 // Personen-Avatar: Illustration (Oma/Opa) bzw. Initialen; mit ring=true farbiger Ring wie im Entwurf
 const sAva = (s, size = "", ring = false) => {
   if (!s) return "";
-  const t = sTone(s), k = sKind(s), r = ring ? ` pring" style="--pc:${t.c}` : "";
-  return k ? `<span class="ava pava ${size}${r}">${illu(k, t)}</span>` : `<span class="ava ${size}${r}"${ring ? "" : ` style="background:linear-gradient(140deg,${t.c},${t.d})"`}>${ring ? `<i style="background:linear-gradient(140deg,${t.c},${t.d})">${esc(initials(s.name))}</i>` : esc(initials(s.name))}</span>`;
+  const t = sTone(s), k = sKind(s), live = (S.D && activeCare(s.id).length) ? `<i class="st" aria-hidden="true"></i>` : "";
+  const pic = avatarSrcOf(s);
+  if (pic) return `<span class="ava pava haspic ${size}" style="--pc:${t.c}">${pic}${live}</span>`;
+  const r = ring ? ` pring" style="--pc:${t.c}` : "";
+  return (k ? `<span class="ava pava ${size}${r}">${illu(k, t)}${live}</span>` : `<span class="ava ${size}${r}"${ring ? "" : ` style="background:linear-gradient(140deg,${t.c},${t.d})"`}>${ring ? `<i style="background:linear-gradient(140deg,${t.c},${t.d})">${esc(initials(s.name))}</i>` : esc(initials(s.name))}${live}</span>`);
 };
 // Personen-Chip (Entwurf: „tagp“) – kleiner Avatar + Name in der zarten Personenfarbe
 const sChip = (sid) => { const s = senior(sid); if (!s) return ""; const t = sTone(s); return `<span class="chip-s tagp" style="--c:${t.c};--ps:${t.s};--pd:${t.d}">${sAva(s, "xxs")}${esc(s.name)}</span>`; };
@@ -592,7 +615,12 @@ document.addEventListener("pointerdown", (e) => {
   clearStaleLayers();
 }, true);
 
+function syncMast() {
+  const h = document.querySelector("#app .top.mast, #app .sr-top");
+  if (h) document.documentElement.style.setProperty("--mast-h", Math.ceil(h.getBoundingClientRect().height) + "px");
+}
 function openSheet(html, cls = "") {
+  syncMast();
   const bd = document.createElement("div"); bd.className = "backdrop";
   const sh = document.createElement("div"); sh.className = "sheet " + cls; sh.setAttribute("role", "dialog"); sh.setAttribute("aria-modal", "true");
   sh.innerHTML = `<div class="grab" aria-hidden="true"><i></i></div>${html}`;
@@ -901,6 +929,7 @@ async function reload() {
   S.fams = fams;
   if (!fams.some((f) => f.id === S.fid)) { if (fams.length) return openFamily(fams[0].id); S.D = null; return renderOnboarding(); }
   S.D = D; S.D.contacts ||= []; S.D.messages = [];
+  if (!DEMO) { try { applyAvatars(await API.fn("avatar_urls")); } catch { /* Spalten oder Funktion noch nicht da */ } }
   /* Notfallkarte entfällt – keine Offline-Kopie mehr. */
   if (S.onboard) return;
   if (!$(".sheet")) render(true); else { sheetRefresh?.(); renderBehind(); }
@@ -1161,6 +1190,7 @@ function renderSenior(r) {
       ${DEMO ? '<span class="demo-tag">Demo</span>' : ""}<button type="button" class="me sr-me" id="me-btn" aria-label="Mein Konto (lange drücken: Konto wechseln)">${ava(S.uid)}</button></header>
     <main class="sr-page" id="page">${s ? pages[pg](s) : `<p class="sr-empty">Dein Konto ist noch mit keiner Person verknüpft. Bitte deine Familie, das unter Einstellungen › Mitglieder einzustellen.</p>`}</main></div>`;
   lastPage = location.hash;
+  syncMast();
   bindSenior(pg, s);
   restoreScroll(same ? from : location.hash);
 }
@@ -1327,7 +1357,7 @@ function pageNotes() {
   fabCtx("new-note", "Notiz");
   const xs = [...(S.D.plans || [])].filter((n) => inFocus(n.senior_id)).sort((a, b) => (a.paused - b.paused) || a.title.localeCompare(b.title, "de"));
   const todayXs = notesOn(today());
-  return `<div class="page-h"><h1 class="hi">${ICON.note}<span>Notizen</span></h1><p class="muted small">Frei formuliert. Trag hier nichts Medizinisches ein.</p></div>
+  return `<div class="page-h"><p class="muted">Frei formuliert. Trag hier nichts Medizinisches ein.</p></div>
     <button class="btn block" data-act="new-note">Notiz anlegen</button>
     ${todayXs.length ? `<h3 class="sec">Heute</h3><div class="list card">${todayXs.map((x) => noteRow(x)).join("")}</div>` : ""}
     <h3 class="sec">Alle</h3><div class="card list-card">${xs.map(noteCard).join("") || `<p class="muted small pad">Noch keine Notiz.</p>`}</div>`;
@@ -1383,12 +1413,14 @@ let lastPage = null;
 let FAB = null;
 const fabCtx = (act, label, sid = "") => { FAB = { act, label, sid }; return ""; };
 const navNew = () => { const f = FAB || { act: "new-any", label: "Neu", sid: "" };
-  return `<button type="button" class="nav-new" data-act="${f.act}"${f.sid ? ` data-sid="${f.sid}"` : ""} aria-label="${f.label === "Neu" ? "Neu anlegen" : "Eintrag hinzufügen"}"><i>${ICON.plus}</i><span>${f.label}</span></button>`; };
+  const aria = f.label === "Neu" ? "Neu anlegen" : `${f.label} anlegen`;
+  return `<button type="button" class="nav-new" data-act="${f.act}"${f.sid ? ` data-sid="${f.sid}"` : ""} aria-label="${esc(aria)}"><i>${ICON.plus}</i><span>Neu</span></button>`; };
 function render(soft = false) {
   if (S.pendingFamily) return renderWait(S.pendingFamily);
   if (!S.D || S.onboard) return;
   const r = route();
   document.body.classList.toggle("sr-mode", isSenior());
+  document.body.classList.toggle("pg-home", (route().page || "home") === "home" && !isSenior());
   if (isSenior()) return renderSenior(r);
   // Alte Adressen (Push-Links, Lesezeichen) bleiben gültig: #/aufgaben[/id], #/kalender[/id], #/uebergabe[/id];
   // Chat und Familie gibt es nicht mehr als Reiter → Startseite bzw. Einstellungen (Kürzel oben rechts)
@@ -1418,15 +1450,17 @@ function render(soft = false) {
   const flip = same ? flipFirst() : null;
   if (!soft && pg !== "home") { S.planDay = ""; S.wkScroll = 0; }
   FAB = null;
+  const pageTitle = { home: "Heute", notizen: "Notizen", tagebuch: "Tagebuch", kontakte: "Kontakte", person: "Person", uebergabe: "Übergabe" }[pg] || "Pflegekreis";
   app.innerHTML = `
-    <header class="top ${pg === "home" ? "top-home" : ""}">${pg === "home" ? `<h1 class="top-h">${S.fams.length > 1 ? `<button class="fam-switch fs-home" id="famsw" aria-label="Familie wechseln – ${esc(f?.name || "")}">Heute<span class="caret">▾</span></button>` : "Heute"}</h1>` : `
-      <button class="fam-switch" id="famsw" aria-label="Familie wechseln"><img class="logo-dot" src="icons/logo.svg?v=2" alt=""><span><small>Pflegekreis</small><b>${esc(f?.name || "")}</b></span>${S.fams.length > 1 ? '<span class="caret">▾</span>' : ""}</button>`}
+    <header class="top mast ${pg === "home" ? "top-home" : ""}">${pg === "home" ? `<div class="bn-row"><h1 class="top-h">${S.fams.length > 1 ? `<button class="fam-switch fs-home" id="famsw" aria-label="Familie wechseln – ${esc(f?.name || "")}">Heute<span class="caret">▾</span></button>` : "Heute"}</h1><button type="button" class="me" id="me-btn" aria-label="Einstellungen öffnen" aria-haspopup="dialog">${ava(S.uid)}<i class="me-dot" aria-hidden="true"></i></button></div><p class="bn-hi">${esc(greet())}, ${esc(firstName())}</p><p class="bn-sub">${esc(duePhrase())}</p>` : `
+      <div class="bn-row"><button class="fam-switch" id="famsw" aria-label="Familie wechseln"><img class="logo-dot" src="icons/logo.svg?v=2" alt=""><span><small>Pflegekreis</small><b>${esc(pageTitle)}</b></span>${S.fams.length > 1 ? '<span class="caret">▾</span>' : ""}</button>
       ${DEMO ? '<span class="demo-tag">Demo</span>' : ""}
-      <button type="button" class="me" id="me-btn" aria-label="Einstellungen öffnen" aria-haspopup="dialog">${ava(S.uid)}</button>
+      <button type="button" class="me" id="me-btn" aria-label="Einstellungen öffnen" aria-haspopup="dialog">${ava(S.uid)}<i class="me-dot" aria-hidden="true"></i></button></div>`}
     </header>
     <main class="page" id="page">${pages[pg](r.id)}</main>
     <nav class="nav">${NAV.map(([k, h, l, i]) => `<a href="${h}" data-nav="${k}" class="${navKey === k ? "on" : ""}" ${navKey === k ? 'aria-current="page"' : ""}>${i}<span>${l}</span></a>`).map((x, n) => (n === 2 ? navNew() : "") + x).join("")}</nav>`;
   lastPage = location.hash;
+  syncMast();
   if (S.swipeIn) { const d = S.swipeIn; S.swipeIn = 0; if (!reduceMotion()) { const pgEl = $("#page"); pgEl.classList.add(d > 0 ? "sw-in-l" : "sw-in-r"); pgEl.addEventListener("animationend", () => pgEl.classList.remove("sw-in-l", "sw-in-r"), { once: true }); } }
   if ($("#famsw")) $("#famsw").onclick = famSwitcher;
   $("#me-btn").onclick = () => settingsSheet();
@@ -1830,7 +1864,7 @@ function pageContacts() {
   const xs = sortContacts((S.D.contacts || []).filter((c) => inFocus(c.senior_id))); // übernommen → nur Kontakte der eigenen Person(en) + allgemeine
   const extra = [...new Set(xs.map((c) => c.category).filter((k) => k && !CORDER.includes(k)))];
   const groups = [...CORDER, ...extra].map((k) => { const g = xs.filter((c) => c.category === k); return g.length ? `<section class="cgroup"><h3 class="grp">${esc(CCAT[k]?.[0] || k)} <span class="muted">${g.length}</span></h3><div class="card list-card clist">${g.map(contactRow).join("")}</div></section>` : ""; }).join("");
-  return `<div class="page-h"><h1>Kontakte</h1><p class="muted">Mit freier Bezeichnung – anrufen oder hinnavigieren.</p></div>${focusHint()}
+  return `<div class="page-h"><p class="muted">Mit freier Bezeichnung – anrufen oder hinnavigieren.</p></div>${focusHint()}
     ${xs.length > 5 ? `<label class="csearch">${ICON.search}<input class="inp" id="csearch" type="search" placeholder="Suchen …" aria-label="Kontakte durchsuchen" autocomplete="off"></label>` : ""}
     ${xs.length ? groups + `<p class="muted small center" id="c-none" hidden>Nichts gefunden.</p>` : `<div class="card empty">${sico("contact", "lg c")}<h3>Noch keine Kontakte</h3><p class="muted">Leg einen Kontakt mit Bezeichnung, Adresse und Telefon an – bei Terminen wählst du ihn dann einfach aus.</p><button class="btn" data-act="new-contact">Kontakt anlegen</button></div>`}
     ${fabCtx("new-contact", "Kontakt")}`;
@@ -2085,7 +2119,7 @@ function bindHandoff(root) {
   $$("[data-ho-take]", root).forEach((b) => (b.onclick = () => handoffSheet(b.dataset.hoTake, false)));
   $$("[data-ho-end]", root).forEach((b) => (b.onclick = () => handoffSheet(b.dataset.hoEnd, true)));
 }
-function greet() { const h = new Date().getHours(); return h < 11 ? "Guten Morgen" : h < 18 ? "Hallo" : "Guten Abend"; }
+function greet() { const h = new Date().getHours(); return h < 11 ? "Guten Morgen" : h < 18 ? "Guten Tag" : "Guten Abend"; }
 function lastStatusShort(sid) {
   const e = careOf(sid, 24)[0]; if (!e) return "";
   const k = careK(e.kind);
@@ -2203,7 +2237,8 @@ function flowRow(it, extra = "") {
       : `<button type="button" class="ncheck" data-ndone="${it.key}" aria-label="Erledigt">${ICON.check}</button>`)
     : `<span class="fic" aria-hidden="true">${it.kind === "task" ? ICON.check : ICON.cal}</span>`;
   const tone = it.color || (it.kind === "task" ? "var(--warn)" : "var(--acc)");
-  return `<div class="flow ${it.kind} ${it.done ? "done" : ""} ${it.overdue ? "late" : ""} ${extra} ${it.kind === "note" ? "nnote" : ""}" style="--nc:${tone}"><span class="tm">${esc(it.tm || "–")}</span><i class="bar" aria-hidden="true"></i><div class="ft"><b>${esc(it.title)}</b><small>${esc(it.cat)}</small></div>${mark}</div>`;
+  const pillIcon = it.kind === "task" ? ICON.tasks : it.kind === "appt" ? ICON.cal : ICON.note;
+  return `<div class="flow ${it.kind} ${it.done ? "done" : ""} ${it.overdue ? "late" : ""} ${extra} ${it.kind === "note" ? "nnote" : ""}" style="--nc:${tone}"><span class="tm">${esc(it.tm || "–")}</span><i class="bar" aria-hidden="true"></i><div class="ft"><b>${esc(it.title)}</b><span class="catpill">${pillIcon}${esc(it.cat)}</span></div>${mark}</div>`;
 }
 function flowBlock(items, id) {
   if (!items.length) return "";
@@ -2215,11 +2250,25 @@ function flowBlock(items, id) {
   const shown = new Set([...hot, ...(next ? [next] : [])]);
   const tail = items.filter((i) => !shown.has(i)).sort((a, b) => (a.done - b.done) || a.sort.localeCompare(b.sort) || a.title.localeCompare(b.title, "de"));
   const head = hot.length ? "Jetzt" : "Als Nächstes";
-  const nowHtml = shown.size ? `<section class="nowbox" aria-label="${head}"><h3>${head}</h3>${hot.map((it) => flowRow(it)).join("")}${next ? flowRow(next, "next") : ""}</section>` : "";
+  const badge = hot.length ? `<em class="nbadge">${hot.length} fällig</em>` : "";
+  const nowHtml = shown.size ? `<section class="nowbox" aria-label="${head}"><h3>${head}${badge}</h3>${hot.map((it) => flowRow(it)).join("")}${next ? flowRow(next, "next") : ""}</section>` : "";
   const SHOW = 3;
   const more = tail.length > SHOW ? `<div class="flowrest" hidden>${tail.slice(SHOW).map((it) => flowRow(it)).join("")}</div><button type="button" class="flowmore" data-flowmore="${esc(id)}">+${tail.length - SHOW} weitere</button>` : "";
   const list = tail.length ? `<div class="flows">${tail.slice(0, SHOW).map((it) => flowRow(it)).join("")}${more}</div>` : "";
   return nowHtml + list;
+}
+function duePhrase() {
+  try {
+    if (!S.D?.seniors) return "";
+    let ppl = S.D.seniors;
+    const hs = households(), cur = hs.find((h) => h.key === S.hh) || hs[0];
+    if (cur?.people?.length) ppl = cur.people;
+    const ids = new Set(ppl.map((p) => p.id));
+    const nowM = new Date().getHours() * 60 + new Date().getMinutes();
+    const n = flowItems((x) => ids.has(x.senior_id)).filter((i) => !i.done && (i.overdue || (i.kind === "note" && i.tm && flowMin(i.tm) <= nowM))).length;
+    if (!n) return "Gerade ist nichts fällig.";
+    return n === 1 ? "Gerade ist 1 Eintrag fällig." : `Gerade sind ${n} Einträge fällig.`;
+  } catch { return ""; }
 }
 // ---- Übersicht: Spalte je Person ----
 function ovCol(s) {
@@ -2234,7 +2283,7 @@ function ovCol(s) {
   return `<article class="ocol ${s.on ? "on" : ""}" data-col="${s.id}" style="--pc:${sTone(s).c};--ps:${sTone(s).s}" aria-label="${esc(s.name)} – Übersicht">
     <div class="oph">${sAva(s, "md")}<b>${esc(s.name)}</b>${addr ? `<span class="oaddr">${esc(addr)}</span>` : age != null ? `<span class="oaddr">${age} J.</span>` : ""}</div>
     <button class="otake" data-ctake="${s.id}">${ICON.handoff}<span>Ich bin jetzt bei ${esc(s.name)}</span></button>
-    ${others.length ? `<p class="ocare">${others.slice(0, 2).map((h) => ava(h.taken_by, "xs")).join("")}<span><b>${esc(joinDe(others.map((h) => nmPlain(h.taken_by))))}</b> ${others.length === 1 ? "kümmert sich gerade" : "kümmern sich gerade"}</span></p>` : ""}${carerL}
+    ${others.length ? `<p class="ocare">${others.slice(0, 2).map((h) => ava(h.taken_by, "xs")).join("")}<span><b>${esc(joinDe(others.map((h) => nmPlain(h.taken_by))))}</b> ${others.length === 1 ? "kümmert sich gerade" : "kümmern sich gerade"}</span><span class="live" aria-hidden="true"><i></i></span></p>` : ""}${carerL}
     ${flow || `<p class="muted small">Heute ist nichts eingetragen.</p>`}</article>`;
 }
 function homeOverview() {
@@ -2627,7 +2676,7 @@ function journalBody({ sid = "", embedded = false } = {}) {
 function pageJournal() {
   const J = jState();
   if (J.sen && (!senior(J.sen) || !inFocus(J.sen))) J.sen = "";
-  return `<div class="page-h"><h1>Tagebuch</h1><p class="muted small">Wer hat wann was gemacht – aus Einträgen, Übergaben und Aufgaben.</p></div>
+  return `<div class="page-h"><p class="muted">Wer hat wann was gemacht – aus Einträgen, Übergaben und Aufgaben.</p></div>
     <div class="seg small jv" role="group" aria-label="Ansicht"><button data-jv="day" class="${J.view !== "week" ? "on" : ""}" aria-pressed="${J.view !== "week"}">Tag</button><button data-jv="week" class="${J.view === "week" ? "on" : ""}" aria-pressed="${J.view === "week"}">Woche</button></div>
     ${focusHint()}${visSen().length > 1 ? `<div class="chips sub" role="group" aria-label="Person"><button class="chip ${!J.sen ? "on" : ""}" data-jsen="">Alle</button>${visSen().map((s) => `<button class="chip ${J.sen === s.id ? "on" : ""}" data-jsen="${s.id}">${esc(s.name)}</button>`).join("")}</div>` : ""}
     ${journalBody()}${S.D.seniors.length ? fabCtx("journal-add", "Eintrag") : ""}`;
@@ -2655,6 +2704,44 @@ function bindJournal(root) {
   $$(".tl-card[data-appt]", root).forEach((c) => (c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); apptSheet(c.dataset.appt); } }));
 }
 // ---------- Einstellungen (Tipp auf das eigene Kürzel oben rechts): Personen, Mitglieder, Konto ----------
+function applyAvatars(pack) {
+  if (!pack || !S.D) return;
+  const byU = Object.fromEntries((pack.users || []).map((u) => [u.user_id, u]));
+  const byS = Object.fromEntries((pack.seniors || []).map((s) => [s.id, s]));
+  for (const m of S.D.members || []) { const u = byU[m.user_id]; if (u) Object.assign(m, { avatar_url: u.url || "", avatar_preset: u.avatar_preset || null, avatar_path: u.avatar_path || "" }); }
+  for (const s of S.D.seniors || []) { const u = byS[s.id]; if (u) Object.assign(s, { avatar_url: u.url || "", avatar_preset: u.avatar_preset || null, avatar_path: u.avatar_path || "" }); }
+  const me = byU[S.uid]; if (me && S.me) Object.assign(S.me, { avatar_url: me.url || "", avatar_preset: me.avatar_preset || null, avatar_path: me.avatar_path || "" });
+}
+function fitJpeg(file) {
+  return new Promise((res, rej) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const side = Math.min(img.width, img.height), c = document.createElement("canvas");
+      c.width = c.height = 256;
+      c.getContext("2d").drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 256, 256);
+      URL.revokeObjectURL(url);
+      res(c.toDataURL("image/jpeg", 0.82));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("Das Bild lässt sich nicht lesen")); };
+    img.src = url;
+  });
+}
+function avatarSheet(opts) {
+  const presets = Array.from({ length: AVATAR_PRESETS }, (_, i) => i + 1);
+  const { sh, close } = openSheet(`<h2>${esc(opts.title || "Profilbild")}</h2>
+    <p class="muted">Freiwillig. Das Foto sehen nur Mitglieder eurer Familie. Es wird auf diesem Gerät verkleinert, Standortdaten im Bild werden nicht mitgeschickt.</p>
+    <div class="av-pick" id="av-pres">${presets.map((n) => `<button type="button" data-pre="${n}" aria-label="Illustration ${n}"><img src="avatars/p${n}.svg" alt=""></button>`).join("")}</div>
+    <div class="btns col"><label class="btn">Foto wählen<input id="av-file" type="file" accept="image/*" hidden></label>
+      ${opts.canClear ? `<button type="button" class="btn ghost" id="av-clear">Bild entfernen</button>` : ""}</div>`);
+  $$("[data-pre]", sh).forEach((b) => (b.onclick = async () => { await opts.onPreset(Number(b.dataset.pre)); close(); }));
+  $("#av-file", sh).onchange = async (e) => {
+    const file = e.target.files?.[0]; if (!file) return;
+    try { const jpeg = await fitJpeg(file); await opts.onJpeg(jpeg); close(); }
+    catch (err) { toast(err.message); }
+  };
+  if ($("#av-clear", sh)) $("#av-clear", sh).onclick = async () => { await opts.onClear(); close(); };
+}
 function settingsSheet() {
   const f = fam(), admin = isAdmin();
   const ms = [...S.D.members].sort((a, b) => (a.role === b.role ? a.display_name.localeCompare(b.display_name) : a.role === "admin" ? -1 : 1));
@@ -2670,6 +2757,7 @@ function settingsSheet() {
       ${partners().length ? `<label class="mrow switch rec-row"><span class="ico ln">${ICON.heart}</span><span><b>Empfehlungen anzeigen</b><small class="muted">Anzeigen in „Hilfen &amp; Ansprüche“ · auf diesem Gerät</small></span><input type="checkbox" id="rec-sw" ${recOn() ? "checked" : ""}><i></i></label>` : ""}
       <button class="mrow" data-sact="notify"><span class="ico ln">${ICON.bell}</span><span><b>Benachrichtigungen</b><small class="muted">Push auf diesem Gerät, worüber</small></span><span class="chev">${ICON.chev}</span></button>
       <button class="mrow" data-sact="privacy"><span class="ico ln">${ICON.shield}</span><span><b>Datenschutz &amp; Daten</b><small class="muted">Push-Texte, Export, Löschfrist</small></span><span class="chev">${ICON.chev}</span></button>
+      <button class="mrow" data-sact="avatar"><span class="ico ln">${ICON.user}</span><span><b>Profilbild</b><small class="muted">Foto oder Illustration, nur für eure Familie</small></span><span class="chev">${ICON.chev}</span></button>
       <button class="mrow" data-sact="rename-me"><span class="ico ln">${ICON.user}</span><span><b>Name ändern</b><small class="muted">${esc(S.me.display_name)}</small></span><span class="chev">${ICON.chev}</span></button>
       <button class="mrow" data-sact="password"><span class="ico ln">${ICON.key}</span><span><b>Passwort ändern</b><small class="muted">Altes bestätigen, neues festlegen</small></span><span class="chev">${ICON.chev}</span></button>
       ${admin ? `<button class="mrow" data-sact="rename-fam"><span class="ico ln">${ICON.pen}</span><span><b>Familie umbenennen</b><small class="muted">${esc(f.name)}</small></span></button>` : ""}
@@ -2869,7 +2957,7 @@ function sosOffline(snap, sel) {
 // PDF-Bausteine erst bei Bedarf laden (lokal, vom Service Worker auch offline vorgehalten)
 let pdfLib = null;
 const loadScript = (src) => new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(new Error("PDF-Baustein konnte nicht geladen werden – bitte Verbindung prüfen")); document.head.appendChild(s); });
-const needPdf = () => (pdfLib ||= (window.jspdf ? Promise.resolve() : loadScript("vendor/jspdf.umd.min.js")).then(() => (window.PF_PDF ? 0 : loadScript("pdf.js?v=1796490368"))).then(() => window.PF_PDF).catch((e) => { pdfLib = null; throw e; }));
+const needPdf = () => (pdfLib ||= (window.jspdf ? Promise.resolve() : loadScript("vendor/jspdf.umd.min.js")).then(() => (window.PF_PDF ? 0 : loadScript("pdf.js?v=1796493736"))).then(() => window.PF_PDF).catch((e) => { pdfLib = null; throw e; }));
 const fileSafe = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "");
 // Ergebnis: Teilen (iPhone: „In Dateien sichern“, AirDrop, Mail …), Öffnen, Herunterladen
 function pdfOut(box, blob, name) {
@@ -2959,6 +3047,13 @@ async function act(a, el) {
     case "sos-print": return;
     case "new-code": if (await confirmSheet("Neuen Code erzeugen?", "Der alte Einladungslink funktioniert danach nicht mehr.", "Neuer Code", false)) { await busy(null, () => call("new_invite_code")).catch(() => {}); await reload(); } return;
     case "password": return passwordSheet();
+    case "avatar": return avatarSheet({
+      title: "Dein Profilbild",
+      canClear: !!(S.me?.avatar_url || S.me?.avatar_preset),
+      onPreset: async (n) => { await API.fn("avatar_save", { preset: n }); if (S.me) { S.me.avatar_preset = n; S.me.avatar_url = ""; } toast("Gespeichert"); await reload(); },
+      onJpeg: async (jpeg) => { await API.fn("avatar_save", { jpeg }); toast("Foto gespeichert"); await reload(); },
+      onClear: async () => { await API.fn("avatar_save", { clear: true }); if (S.me) { S.me.avatar_preset = null; S.me.avatar_url = ""; } toast("Bild entfernt"); await reload(); },
+    });
     case "rename-me": return promptSheet("Dein Name", S.me.display_name, 40, async (v) => { await API.fn("update_profile", { display_name: v }); S.me.display_name = v; await reload(); });
     case "rename-fam": return promptSheet("Name der Familie", fam().name, 60, async (v) => { await call("rename_family", { name: v }); await reload(); });
     case "switch": return famSwitcher();
@@ -2995,12 +3090,20 @@ function seniorForm(s) {
       <p class="muted small">Diagnosen, Geburtsdatum und Blutgruppe gehören ins Care-Profil (Person → Profil).</p>
       <label class="f">Farbe</label><div class="colors">${SENIOR_COLORS.map((c, i) => `<label><input type="radio" name="color" value="${i}" ${Number(s.color) === i ? "checked" : ""}><span style="background:${c}"></span></label>`).join("")}</div>
       <p class="muted small">Tipp: Heißt die Person „Oma …“ oder „Opa …“, zeigt Pflegekreis eine kleine Illustration statt der Initialen.</p>
+      ${s.id && isAdmin() ? `<button type="button" class="btn ghost block" id="sf-photo">Profilbild der Person</button>` : ""}
       ${s.id ? "" : consentBlock()}
       <div class="btns">${s.id && isAdmin() ? `<button type="button" class="btn ghost danger-t" id="sf-del">Löschen</button>` : `<button type="button" class="btn ghost" data-close>Abbrechen</button>`}<button class="btn" type="submit">Speichern</button></div>
     </form>`);
   bindConsent(sh);
   $("#sf", sh).onsubmit = async (e) => { e.preventDefault(); const v = fd(e.target); delete v.consent; const r = await busy(e.target.querySelector("[type=submit]"), () => call("senior_save", { id: s.id, ...v, ...(s.id ? {} : consentArgs(fd(e.target))) })).catch(() => null); if (r) { close(); toast("Gespeichert"); await reload(); } };
-  if ($("#sf-del", sh)) $("#sf-del", sh).onclick = async () => { if (await confirmSheet(`${s.name} löschen?`, "Termine, Aufgaben, Kontakte, Notizen und Tagebuch dieser Person werden mitgelöscht.")) { close(); await busy(null, () => call("senior_delete", { id: s.id })).catch(() => {}); location.hash = "#/"; await reload(); } };
+  if ($("#sf-photo", sh)) $("#sf-photo", sh).onclick = () => avatarSheet({
+    title: `Bild von ${s.name}`,
+    canClear: !!(s.avatar_url || s.avatar_preset),
+    onPreset: async (n) => { await call("senior_avatar_save", { id: s.id, preset: n }); toast("Gespeichert"); await reload(); },
+    onJpeg: async (jpeg) => { await call("senior_avatar_save", { id: s.id, jpeg }); toast("Foto gespeichert"); await reload(); },
+    onClear: async () => { await call("senior_avatar_save", { id: s.id, clear: true }); toast("Bild entfernt"); await reload(); },
+  });
+  if ($("#sf-del", sh)) $("#sf-del", sh).onclick = async () => { if (await confirmSheet(`${s.name} löschen?`, "Termine, Aufgaben, Kontakte, Notizen, Tagebuch und das Profilbild dieser Person werden mitgelöscht.")) { close(); await busy(null, () => call("senior_delete", { id: s.id })).catch(() => {}); location.hash = "#/"; await reload(); } };
 }
 function memberSheet(uid) {
   const m = member(uid); if (!m) return;
