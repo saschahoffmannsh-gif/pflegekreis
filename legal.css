@@ -1,8 +1,8 @@
-@font-face{font-family:"Jakarta";src:url(fonts/PlusJakartaSans.ttf) format("truetype");font-weight:200 800;font-display:swap}
+@font-face{font-family:"InterApp";src:url(fonts/inter-var.woff2) format("woff2");font-weight:100 900;font-display:swap}
 :root{--bg:#F2F6F8;--ink:#10232B;--muted:#586A72;--line:#E3EBEF;--acc:#0A7C74;--acc-d:#06585A;--acc-soft:#E2F4F1}
 *{box-sizing:border-box}
 html{color-scheme:light}
-html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Jakarta,ui-sans-serif,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 InterApp,ui-sans-serif,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 a{color:var(--acc);text-underline-offset:2px}
 .lh{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 16px;padding-top:max(10px,env(safe-area-inset-top));background:#fff;border-bottom:1px solid var(--line)}
 .home{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--acc-d);font-weight:800;font-size:19px}

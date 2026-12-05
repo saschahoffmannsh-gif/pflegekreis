@@ -1,6 +1,6 @@
-/* Variante B „Frisch & klar“. Schrift selbst gehostet, kein CDN. */
-@font-face{font-family:"Jakarta";src:url(fonts/PlusJakartaSans.ttf) format("truetype");font-weight:200 800;font-style:normal;font-display:swap}
+/* Variante B „Frisch & klar“. Schrift selbst gehostet (Inter, SIL OFL), kein CDN. */
 :root{
+  --app-font:"InterApp",ui-sans-serif,system-ui,sans-serif;
   --ink:#10232B; --muted:#586A72; --bg:#F2F6F8; --card:#fff; --line:#E3EBEF;
   --acc:#0A7C74; --acc-d:#06585A; --acc2:#14A08F; --acc-soft:#E2F4F1; --acc-tint:#F4FAF9;
   --coral:#E4573D; --coral-d:#B3361F; --coral-s:#FFEEE9;
@@ -10,15 +10,15 @@
   --sh:0 1px 2px rgba(16,35,43,.05),0 8px 24px rgba(16,60,70,.09);
 }
 html{color-scheme:light}
-html,body{background:var(--bg);color:var(--ink);font-family:Jakarta,InterApp,ui-sans-serif,system-ui,sans-serif;font-weight:500}
+html,body{background:var(--bg);color:var(--ink);font-family:var(--app-font);font-weight:500}
 h1,h2,h3,b,.btn,.nav a,.otake,.hhtake{font-weight:800}
 .top.mast{position:relative;z-index:2;display:block;color:#fff;overflow:hidden;border:0;border-radius:0 0 28px 28px;background:linear-gradient(125deg,#06585A 0%,#0A7C74 55%,#14A08F 100%);padding:max(12px,var(--safe-t)) 16px 22px;margin:0;box-shadow:none}
 .top.mast.top-home{padding-bottom:22px}
 .top.mast h1,.top.mast .top-h,.top.mast .fam-switch,.top.mast .fam-switch b,.top.mast .fam-switch small{color:#fff}
 .top.mast .fam-switch small{color:#D6F2EE}
 .bn-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.bn-row h1{margin:0;font-size:30px;letter-spacing:-.025em;line-height:1.15}
-.bn-hi{margin:6px 0 0;font-size:18px;font-weight:800}
+.bn-row h1{margin:0;font-size:30px;letter-spacing:-.03em;line-height:1.15}
+.bn-hi{margin:6px 0 0;font-size:18px;font-weight:800;letter-spacing:-.02em}
 .bn-sub{margin:2px 0 0;font-size:16px;font-weight:500;color:#D6F2EE}
 .top.mast .me{position:relative;width:48px;height:48px;min-width:48px;border-radius:50%;padding:2.5px;background:linear-gradient(135deg,#fff,#BFF1E8);box-shadow:none}
 .top.mast .me .ava{width:100%;height:100%;border:2px solid #0A7C74;box-shadow:none}
@@ -28,11 +28,12 @@ body.pg-home #page{margin-top:0;padding-top:12px}
 .calt-t b,.calt-t small{font-size:16px}
 .card,.ocol,.sheet,.auth .card{border-radius:24px;box-shadow:var(--sh)}
 .ocol{background:#fff;border-radius:28px;overflow:hidden}
-.oph{margin:0 -10px;padding:16px 16px 12px;background:linear-gradient(120deg,#E2F4F1 0%,#F4FAF9 60%,#fff 100%);border-radius:0}
-.oph b{font-size:22px;font-weight:800}
-.oaddr{display:inline-flex;align-items:center;padding:2px 10px;border-radius:99px;background:#fff;box-shadow:inset 0 0 0 1.5px var(--line);font-weight:700}
+.oph{margin:0 -10px;padding:16px 16px 12px;background:linear-gradient(120deg,#E2F4F1 0%,#F4FAF9 60%,#fff 100%);border-radius:0;align-items:center}
+.oph b{font-size:22px;font-weight:800;letter-spacing:-.02em}
+.oaddr{padding:0;border-radius:0;background:none;box-shadow:none;font-weight:600;color:var(--muted)}
 .otake{border-radius:18px;min-height:56px;font-size:17px;font-weight:800;background:linear-gradient(135deg,#0E9488,#0A7C74 55%,#06585A);box-shadow:0 10px 20px rgba(10,124,116,.28)}
-.hhtake{border-radius:18px;background:#fff;color:var(--acc-d);box-shadow:inset 0 0 0 2px var(--acc),var(--sh);font-weight:800}
+.hhtake{height:auto;border-radius:18px;background:#fff;color:var(--acc-d);box-shadow:inset 0 0 0 2px var(--acc),var(--sh);font-weight:800;padding:10px 14px;line-height:1.25;text-wrap:balance}
+.hhtake span{min-width:0;text-wrap:balance;line-height:1.25}
 .hhtabs{background:#E3EBEF;border-radius:20px;padding:4px}
 .hht{border-radius:16px;font-weight:800}
 .hht.on{background:#fff;color:var(--acc-d);box-shadow:0 2px 8px rgba(16,60,70,.14),inset 0 0 0 2px var(--acc)}
@@ -60,6 +61,7 @@ body.pg-home #page{margin-top:0;padding-top:12px}
 .flow .ncheck{border:2.5px solid var(--acc);box-shadow:none}
 .ncheck{border:2.5px solid var(--acc)}
 .nav{background:rgba(255,255,255,.97);border-radius:26px 26px 0 0;box-shadow:0 -8px 28px rgba(16,60,70,.12)}
+.nav a,.nav-new,.nav-new span{letter-spacing:-.03em}
 .nav a.on{color:var(--acc-d)}
 .nav a span,.nav-new span{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center}
 .nav-new{background:transparent;box-shadow:none;color:#5B6568;font-weight:800}
