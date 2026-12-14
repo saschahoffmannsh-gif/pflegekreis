@@ -2278,10 +2278,14 @@ function ovCol(s) {
     : cn ? `<p class="ocare carer-next">${carerIco()}<span>Heute ${hmMs(cn.s)}–${hmMs(cn.e)}: ${esc(cn.c.name)}</span></p>` : "";
   const addr = s.address ? String(s.address).split(/\n/).map((x) => x.trim()).filter(Boolean).join(", ") : "";
   const flow = flowBlock(flowItems(forS), s.id);
-  return `<article class="ocol ${s.on ? "on" : ""}" data-col="${s.id}" style="--pc:${sTone(s).c};--ps:${sTone(s).s}" aria-label="${esc(s.name)} – Übersicht">
-    <div class="oph">${sAva(s, "md")}<b>${esc(s.name)}</b>${addr ? `<span class="oaddr">${esc(addr)}</span>` : age != null ? `<span class="oaddr">${age} J.</span>` : ""}</div>
-    <button class="otake" data-ctake="${s.id}">${ICON.handoff}<span>Ich bin jetzt bei ${esc(s.name)}</span></button>
-    ${others.length ? `<p class="ocare">${others.slice(0, 2).map((h) => ava(h.taken_by, "xs")).join("")}<span><b>${esc(joinDe(others.map((h) => nmPlain(h.taken_by))))}</b> ${others.length === 1 ? "kümmert sich gerade" : "kümmern sich gerade"}</span><span class="live" aria-hidden="true"><i></i></span></p>` : ""}${carerL}
+  const raw = s.avatar_url ? String(s.avatar_url) : "";
+  const photo = raw ? encodeURI(raw).replace(/[()'"]/g, (c) => encodeURIComponent(c)) : "";
+  const who = others.length ? `<p class="ocare">${others.slice(0, 2).map((h) => ava(h.taken_by, "xs")).join("")}<span><b>${esc(joinDe(others.map((h) => nmPlain(h.taken_by))))}</b> ${others.length === 1 ? "kümmert sich gerade" : "kümmern sich gerade"}</span><span class="live" aria-hidden="true"><i></i></span></p>` : "";
+  const head = `<div class="oph">${photo ? "" : sAva(s, "md")}<b>${esc(s.name)}</b>${addr ? `<span class="oaddr">${esc(addr)}</span>` : age != null ? `<span class="oaddr">${age} J.</span>` : ""}</div>
+    ${who}${carerL}
+    <button class="otake" data-ctake="${s.id}">${ICON.handoff}<span>Ich bin jetzt bei ${esc(s.name)}</span></button>`;
+  return `<article class="ocol ${photo ? "has-photo" : ""} ${s.on ? "on" : ""}" data-col="${s.id}" style="--pc:${sTone(s).c};--ps:${sTone(s).s}" aria-label="${esc(s.name)} – Übersicht">
+    <div class="presence"${photo ? ` style="--photo:url('${esc(photo)}')"` : ""}>${head}</div>
     ${flow || `<p class="muted small">Heute ist nichts eingetragen.</p>`}</article>`;
 }
 function homeOverview() {
@@ -2349,7 +2353,7 @@ function homeWeek(forS) {
   let cells = "";
   for (let i = 0; i < 7; i++) {
     const d = addDays(mon, i), has = (marks[d] || []).length > 0;
-    cells += `<button type="button" class="wk ${d === sel ? "on" : ""}" data-wday="${d}" aria-pressed="${d === sel}"><b>${["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"][i]}</b><i>${parseD(d).getDate()}</i><s class="${has ? "has" : ""}"></s></button>`;
+    cells += `<button type="button" class="wk ${d === sel ? "on" : ""}" data-wday="${d}" aria-pressed="${d === sel}"><b>${["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"][i]}</b><span class="wdn">${parseD(d).getDate()}</span><span class="wdot ${has ? "has" : ""}"></span></button>`;
   }
   return `<div class="weekstrip" role="group" aria-label="Diese Woche">${cells}</div>`;
 }
@@ -2990,7 +2994,7 @@ function sosOffline(snap, sel) {
 // PDF-Bausteine erst bei Bedarf laden (lokal, vom Service Worker auch offline vorgehalten)
 let pdfLib = null;
 const loadScript = (src) => new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(new Error("PDF-Baustein konnte nicht geladen werden – bitte Verbindung prüfen")); document.head.appendChild(s); });
-const needPdf = () => (pdfLib ||= (window.jspdf ? Promise.resolve() : loadScript("vendor/jspdf.umd.min.js")).then(() => (window.PF_PDF ? 0 : loadScript("pdf.js?v=1797194989"))).then(() => window.PF_PDF).catch((e) => { pdfLib = null; throw e; }));
+const needPdf = () => (pdfLib ||= (window.jspdf ? Promise.resolve() : loadScript("vendor/jspdf.umd.min.js")).then(() => (window.PF_PDF ? 0 : loadScript("pdf.js?v=1797231149"))).then(() => window.PF_PDF).catch((e) => { pdfLib = null; throw e; }));
 const fileSafe = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "");
 // Ergebnis: Teilen (iPhone: „In Dateien sichern“, AirDrop, Mail …), Öffnen, Herunterladen
 function pdfOut(box, blob, name) {
